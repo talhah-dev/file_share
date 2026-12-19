@@ -282,10 +282,10 @@ export function GooeySearch({
               setStep(2);
             }
           }}
-          className="relative flex h-9 cursor-pointer items-center rounded-full bg-inverse-surface px-3.5 text-[#141118] outline-none transition-colors hover:bg-white focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative flex h-9 cursor-pointer items-center rounded-full bg-inverse-surface px-3.5 text-background outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
         >
           {step === 1 ? (
-            <span className="flex w-full items-center justify-center gap-1.5 text-[13px] font-medium tracking-[-0.01em] text-[#141118]/85 select-none">
+            <span className="flex w-full items-center justify-center gap-1.5 text-[13px] font-medium tracking-[-0.01em] text-background/85 select-none">
               <SearchSvgIcon isUnsupported={isUnsupported} />
               <span>{buttonLabel}</span>
             </span>
@@ -308,7 +308,7 @@ export function GooeySearch({
                     collapseOrClear();
                   }
                 }}
-                className="w-full min-w-0 bg-transparent text-[13px] font-medium text-[#141118] placeholder:text-[#141118]/50 outline-none [&::-webkit-search-cancel-button]:hidden"
+                className="w-full min-w-0 bg-transparent text-[13px] font-medium text-background placeholder:text-background/50 outline-none [&::-webkit-search-cancel-button]:hidden"
               />
               <button
                 type="button"
@@ -317,7 +317,7 @@ export function GooeySearch({
                   e.stopPropagation();
                   collapseOrClear();
                 }}
-                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[#141118]/55 transition-colors hover:bg-black/10 hover:text-[#141118]"
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-background/60 transition-colors hover:bg-background/15 hover:text-background"
               >
                 <X className="size-3.5" />
               </button>
@@ -337,7 +337,7 @@ export function GooeySearch({
               exit="hidden"
               variants={iconMotionVariants}
               transition={{ duration: 0.35, type: "spring", stiffness: 420, damping: 28 }}
-              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-inverse-surface text-[#141118] transition-colors hover:bg-white"
+              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-inverse-surface text-background transition-opacity hover:opacity-90"
             >
               {isLoading ? <LoadingSvgIcon /> : <SearchSvgIcon isUnsupported={isUnsupported} />}
             </motion.button>
@@ -381,7 +381,7 @@ export function GooeySearch({
                       setIsFocused(false);
                     }
                   }}
-                  className="pointer-events-auto absolute left-0 right-0 flex h-9 cursor-pointer items-center gap-2 rounded-full bg-popover px-3.5 text-[13px] text-on-surface-variant ring-1 ring-inset ring-white/12 transition-colors hover:bg-surface-container-hover"
+                  className="pointer-events-auto absolute left-0 right-0 flex h-9 cursor-pointer items-center gap-2 rounded-full bg-popover px-3.5 text-[13px] text-on-surface-variant ring-1 ring-inset ring-border-strong transition-colors hover:bg-surface-container-hover"
                 >
                   <span className="size-1.5 shrink-0 rounded-full bg-primary" />
                   <span className="truncate">{option.label}</span>

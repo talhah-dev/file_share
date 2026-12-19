@@ -3,12 +3,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { InteractiveParticles } from "@/components/ui/interactive-particles";
 import { createParticleTextDataUrl } from "@/lib/filzo-utils";
+import { useThemeMode } from "@/lib/hooks/use-theme-mode";
 
 /**
  * Centered top Filzo heading rendered via InteractiveParticles.
  * Falls back cleanly to crisp typography if reduced motion is enabled or WebGL fails.
  */
 export function FilzoHero() {
+  const theme = useThemeMode();
   const [textSrc, setTextSrc] = useState<string | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -69,7 +71,7 @@ export function FilzoHero() {
               src={textSrc}
               allowUpload={false}
               background="transparent"
-              color="#FFFFFF"
+              color={theme === "dark" ? "#FFFFFF" : "#141118"}
               size={1.45}
               randomness={0.8}
               depth={2.2}

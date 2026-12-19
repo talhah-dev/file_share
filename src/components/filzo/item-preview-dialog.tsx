@@ -88,7 +88,7 @@ export function ItemPreviewDialog({
         if (dialogRef.current) dialogRef.current.returnValue = "";
         onClose();
       }}
-      className="filzo-dialog m-auto w-[min(92vw,540px)] rounded-[18px] bg-[#191520] p-0 text-foreground ring-1 ring-inset ring-white/[0.1] backdrop:bg-[#09080b]/75"
+      className="filzo-dialog m-auto w-[min(92vw,540px)] rounded-[18px] bg-popover p-0 text-foreground ring-1 ring-inset ring-border-strong backdrop:bg-[#09080b]/60"
     >
       {target && item && (
         <div className="flex flex-col">

@@ -53,7 +53,7 @@ export function DropdownMenu5({
         title={triggerLabel}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-surface-container text-on-surface-variant ring-1 ring-inset ring-white/[0.08] transition-all duration-150",
+          "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-surface-container text-on-surface-variant ring-1 ring-inset ring-border-strong transition-all duration-150",
           "hover:bg-surface-container-hover hover:text-foreground",
           "data-[popup-open]:bg-primary data-[popup-open]:text-primary-foreground data-[popup-open]:ring-primary/50 data-[popup-open]:[&_svg]:rotate-45",
           "focus-visible:ring-2 focus-visible:ring-ring",

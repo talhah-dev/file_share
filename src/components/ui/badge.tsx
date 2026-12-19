@@ -7,10 +7,10 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary/15 text-[#d9b8ff] ring-1 ring-inset ring-primary/25",
-        secondary: "bg-surface-container text-on-surface-variant ring-1 ring-inset ring-white/10",
+        default: "bg-primary/15 text-[#7c3aed] ring-1 ring-inset ring-primary/25 dark:text-[#d9b8ff]",
+        secondary: "bg-surface-container text-on-surface-variant ring-1 ring-inset ring-border-strong",
         accent: "bg-secondary/15 text-secondary ring-1 ring-inset ring-secondary/25",
-        muted: "bg-white/[0.04] text-muted-foreground ring-1 ring-inset ring-white/[0.07]",
+        muted: "bg-black/[0.04] text-muted-foreground ring-1 ring-inset ring-black/[0.07] dark:bg-white/[0.04] dark:ring-white/[0.07]",
         destructive: "bg-destructive/15 text-destructive ring-1 ring-inset ring-destructive/25",
       },
     },

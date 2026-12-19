@@ -17,6 +17,7 @@ import { FilzoToast } from "@/components/filzo/filzo-toast";
 import { GooeySearch } from "@/components/ui/gooey-search";
 import { useFilzoStore } from "@/hooks/use-filzo-store";
 import { useNetworkLoader } from "@/lib/hooks/use-network-loader";
+import { useThemeMode } from "@/lib/hooks/use-theme-mode";
 import { buildShareLink, copyToClipboard, sharePayload } from "@/lib/filzo-utils";
 import { EASE_OUT } from "@/lib/ease";
 import type { PreviewTarget, SharedFileItem, SharedTextItem } from "@/types/filzo";
@@ -25,6 +26,7 @@ const FOOTER_HEADING = ["Filzo"];
 
 export function FilzoApp() {
   const store = useFilzoStore();
+  const theme = useThemeMode();
   const { showLoader, isOffline } = useNetworkLoader(store.isRefreshing, 350);
 
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
@@ -92,7 +94,7 @@ export function FilzoApp() {
   }, [previewTarget, store.texts, store.files]);
 
   const listMeta = (
-    <span className="rounded-full bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-on-surface-subtle ring-1 ring-inset ring-white/[0.06]">
+    <span className="rounded-full bg-black/[0.04] px-2 py-0.5 font-mono text-[11px] text-on-surface-subtle ring-1 ring-inset ring-border dark:bg-white/[0.04]">
       {store.activeTab === "text" ? store.allTextsCount : store.allFilesCount}
     </span>
   );
@@ -242,11 +244,11 @@ export function FilzoApp() {
       <AnimatedFooter
         headingLines={FOOTER_HEADING}
         className="min-h-[260px] sm:min-h-[340px]"
-        background="#120F17"
-        textColor="#FFFFFF"
-        charColor="#4B3B63"
+        background={theme === "dark" ? "#120F17" : "#F6F4F9"}
+        textColor={theme === "dark" ? "#FFFFFF" : "#141118"}
+        charColor={theme === "dark" ? "#4B3B63" : "#CFC5DF"}
         hoverColor="#A963FE"
-        hoverCharColor="#120F17"
+        hoverCharColor={theme === "dark" ? "#120F17" : "#FFFFFF"}
       />
 
       <ItemPreviewDialog

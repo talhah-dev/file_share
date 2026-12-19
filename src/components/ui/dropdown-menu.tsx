@@ -44,7 +44,7 @@ function DropdownMenuContent({
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           className={cn(
-            "min-w-[176px] origin-[var(--transform-origin)] rounded-[14px] bg-popover p-1 text-popover-foreground ring-1 ring-inset ring-white/[0.1] outline-none",
+            "min-w-[176px] origin-[var(--transform-origin)] rounded-[14px] bg-popover p-1 text-popover-foreground ring-1 ring-inset ring-border-strong outline-none",
             "transition-[transform,opacity] duration-150 ease-out",
             "data-[starting-style]:scale-95 data-[starting-style]:opacity-0",
             "data-[ending-style]:scale-95 data-[ending-style]:opacity-0",
@@ -100,7 +100,7 @@ function DropdownMenuSeparator({
   return (
     <MenuPrimitive.Separator
       data-slot="dropdown-menu-separator"
-      className={cn("my-1 h-px bg-white/[0.08]", className)}
+      className={cn("my-1 h-px bg-border-strong", className)}
       {...props}
     />
   );

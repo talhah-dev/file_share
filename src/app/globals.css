@@ -21,6 +21,11 @@
   --color-on-surface-subtle: var(--subtle-foreground);
   --color-border-strong: var(--border-strong);
 
+  --color-item-bg: var(--item-bg);
+  --color-item-bg-hover: var(--item-bg-hover);
+  --color-item-bg-pinned: var(--item-bg-pinned);
+  --color-item-bg-pinned-hover: var(--item-bg-pinned-hover);
+
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -47,7 +52,64 @@
   --radius-full: 9999px;
 }
 
+/* ── Light theme (toggled via ThemeToggler) ─────────────────────────────────── */
 :root {
+  color-scheme: light;
+
+  --background: #f6f4f9;
+  --foreground: #141118;
+  --surface-low: #ffffff;
+  --surface-container: #ece8f3;
+  --surface-container-hover: #e2dced;
+  --overlay: rgba(255, 255, 255, 0.72);
+  --overlay-strong: rgba(246, 244, 249, 0.82);
+  --inverse-surface: #141118;
+
+  --item-bg: #faf8fc;
+  --item-bg-hover: #f2eef8;
+  --item-bg-pinned: #f2eaff;
+  --item-bg-pinned-hover: #eadffe;
+
+  --card: rgba(20, 17, 24, 0.03);
+  --card-foreground: #141118;
+  --popover: #ffffff;
+  --popover-foreground: #141118;
+
+  --primary: #a963fe;
+  --primary-foreground: #ffffff;
+  --secondary: #d946ef;
+  --secondary-foreground: #ffffff;
+
+  --muted: #ece8f3;
+  --muted-foreground: #5f5a68;
+  --subtle-foreground: #746d80;
+  --variant-foreground: #2e2938;
+
+  --accent: #e2dced;
+  --accent-foreground: #141118;
+  --destructive: #d93f57;
+
+  --border: rgba(20, 17, 24, 0.08);
+  --border-strong: rgba(20, 17, 24, 0.14);
+  --input: rgba(20, 17, 24, 0.08);
+  --ring: #a963fe;
+
+  --ring-top: rgba(255, 255, 255, 0.9);
+  --ring-edge: rgba(20, 17, 24, 0.075);
+  --ring-edge-hover: rgba(20, 17, 24, 0.13);
+  --switch-track-bg: #d9d3e3;
+  --switch-thumb-bg: #ffffff;
+
+  --radius: 1rem;
+  --scrollbar-track: #ece8f3;
+  --scrollbar-thumb: #c4bcd1;
+
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  accent-color: var(--primary);
+}
+
+/* ── Dark theme (DESIGN.md default) ─────────────────────────────────────────── */
+.dark {
   color-scheme: dark;
 
   --background: #120f17;
@@ -58,6 +120,11 @@
   --overlay: rgba(24, 20, 31, 0.55);
   --overlay-strong: rgba(9, 8, 11, 0.55);
   --inverse-surface: #f4f2f7;
+
+  --item-bg: #191520;
+  --item-bg-hover: #201b29;
+  --item-bg-pinned: #1e1828;
+  --item-bg-pinned-hover: #241d30;
 
   --card: rgba(255, 255, 255, 0.04);
   --card-foreground: #ffffff;
@@ -83,12 +150,14 @@
   --input: rgba(255, 255, 255, 0.08);
   --ring: #a963fe;
 
-  --radius: 1rem;
+  --ring-top: rgba(255, 255, 255, 0.07);
+  --ring-edge: rgba(255, 255, 255, 0.055);
+  --ring-edge-hover: rgba(255, 255, 255, 0.1);
+  --switch-track-bg: #2b2633;
+  --switch-thumb-bg: #f4f2f7;
+
   --scrollbar-track: #0e0b13;
   --scrollbar-thumb: #3c3548;
-
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  accent-color: var(--primary);
 }
 
 @supports not (scrollbar-color: auto) {
@@ -120,7 +189,7 @@
   }
   ::selection {
     background-color: rgba(169, 99, 254, 0.28);
-    color: #ffffff;
+    color: var(--foreground);
   }
 }
 
@@ -129,22 +198,22 @@
   .filzo-panel {
     background-color: var(--surface-low);
     box-shadow:
-      rgba(255, 255, 255, 0.07) 0px 1px 0px 0px inset,
-      rgba(255, 255, 255, 0.055) 0px 0px 0px 1px inset;
+      var(--ring-top) 0px 1px 0px 0px inset,
+      var(--ring-edge) 0px 0px 0px 1px inset;
   }
 
   .filzo-surface {
     background-color: var(--surface-container);
     box-shadow:
-      rgba(255, 255, 255, 0.07) 0px 1px 0px 0px inset,
-      rgba(255, 255, 255, 0.04) 0px 0px 0px 1px inset;
+      var(--ring-top) 0px 1px 0px 0px inset,
+      var(--ring-edge) 0px 0px 0px 1px inset;
   }
 
   .filzo-surface-interactive {
     background-color: var(--surface-container);
     box-shadow:
-      rgba(255, 255, 255, 0.07) 0px 1px 0px 0px inset,
-      rgba(255, 255, 255, 0.04) 0px 0px 0px 1px inset;
+      var(--ring-top) 0px 1px 0px 0px inset,
+      var(--ring-edge) 0px 0px 0px 1px inset;
     transition: background-color 0.15s cubic-bezier(0.23, 1, 0.32, 1),
       box-shadow 0.15s cubic-bezier(0.23, 1, 0.32, 1);
   }
@@ -152,15 +221,15 @@
   .filzo-surface-interactive:hover {
     background-color: var(--surface-container-hover);
     box-shadow:
-      rgba(255, 255, 255, 0.1) 0px 1px 0px 0px inset,
-      rgba(255, 255, 255, 0.08) 0px 0px 0px 1px inset;
+      var(--ring-top) 0px 1px 0px 0px inset,
+      var(--ring-edge-hover) 0px 0px 0px 1px inset;
   }
 
   .filzo-card {
     background-color: var(--card);
     box-shadow:
-      rgba(255, 255, 255, 0.07) 0px 1px 0px 0px inset,
-      rgba(255, 255, 255, 0.055) 0px 0px 0px 1px inset;
+      var(--ring-top) 0px 1px 0px 0px inset,
+      var(--ring-edge) 0px 0px 0px 1px inset;
   }
 
   .filzo-btn-primary {
@@ -168,7 +237,7 @@
     color: var(--primary-foreground);
     box-shadow:
       rgba(255, 255, 255, 0.2) 0px 1px 0px 0px inset,
-      rgba(0, 0, 0, 0.2) 0px 1px 2px 0px;
+      rgba(0, 0, 0, 0.16) 0px 1px 2px 0px;
     transition: background-color 0.15s cubic-bezier(0.23, 1, 0.32, 1),
       transform 0.12s cubic-bezier(0.23, 1, 0.32, 1),
       opacity 0.15s ease;
@@ -184,15 +253,15 @@
 
   .filzo-btn-secondary {
     background-color: var(--inverse-surface);
-    color: #141118;
+    color: var(--background);
     box-shadow:
-      rgba(255, 255, 255, 0.2) 0px 1px 0px 0px inset,
-      rgba(0, 0, 0, 0.2) 0px 1px 2px 0px;
-    transition: background-color 0.15s cubic-bezier(0.23, 1, 0.32, 1);
+      rgba(255, 255, 255, 0.18) 0px 1px 0px 0px inset,
+      rgba(0, 0, 0, 0.16) 0px 1px 2px 0px;
+    transition: opacity 0.15s cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .filzo-btn-secondary:hover:not(:disabled) {
-    background-color: #ffffff;
+    opacity: 0.9;
   }
 }
 
@@ -202,7 +271,7 @@ dialog.filzo-dialog:modal {
 }
 
 dialog.filzo-dialog::backdrop {
-  background-color: rgba(9, 8, 11, 0.72);
+  background-color: rgba(9, 8, 11, 0.6);
   backdrop-filter: blur(6px);
   overflow: hidden;
   overscroll-behavior: contain;
@@ -216,8 +285,8 @@ dialog.filzo-dialog::backdrop {
   width: 38px;
   height: 22px;
   border-radius: 9999px;
-  background-color: #2b2633;
-  box-shadow: rgba(255, 255, 255, 0.08) 0px 0px 0px 1px inset;
+  background-color: var(--switch-track-bg);
+  box-shadow: var(--ring-edge) 0px 0px 0px 1px inset;
   transition: background-color 0.18s cubic-bezier(0.23, 1, 0.32, 1);
   flex-shrink: 0;
 }
@@ -231,7 +300,7 @@ dialog.filzo-dialog::backdrop {
   width: 16px;
   height: 16px;
   border-radius: 9999px;
-  background-color: #f4f2f7;
+  background-color: var(--switch-thumb-bg);
   transform: translateX(3px);
   transition: transform 0.2s cubic-bezier(0.23, 1, 0.32, 1);
 }

@@ -19,19 +19,23 @@ export const metadata: Metadata = {
   title: "Filzo — Share text & files",
   description: "Minimal text and file sharing — global or same Wi-Fi.",
   other: {
-    "color-scheme": "dark",
+    "color-scheme": "dark light",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#120F17",
-  colorScheme: "dark",
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#120F17" },
+    { media: "(prefers-color-scheme: light)", color: "#F6F4F9" },
+  ],
+  colorScheme: "dark light",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={cn("dark h-full antialiased", dmSans.variable, geistMono.variable)}
     >
       <body className="min-h-full flex flex-col bg-background text-foreground font-sans overflow-x-clip">

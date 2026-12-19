@@ -106,7 +106,7 @@ export function ItemActions({
           onClick={handleDownload}
           aria-label="Download file"
           title="Download"
-          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-surface-container text-on-surface-variant outline-none ring-1 ring-inset ring-white/[0.08] transition-colors duration-150 hover:bg-surface-container-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-surface-container text-on-surface-variant outline-none ring-1 ring-inset ring-border-strong transition-colors duration-150 hover:bg-surface-container-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Download className="size-3.5" />
         </button>
@@ -120,8 +120,8 @@ export function ItemActions({
         className={cn(
           "inline-flex size-8 cursor-pointer items-center justify-center rounded-full outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
           copied
-            ? "bg-primary/20 text-[#e4cdff] ring-1 ring-inset ring-primary/40"
-            : "bg-surface-container text-on-surface-variant ring-1 ring-inset ring-white/[0.08] hover:bg-surface-container-hover hover:text-foreground",
+            ? "bg-primary/20 text-[#7c3aed] ring-1 ring-inset ring-primary/40 dark:text-[#e4cdff]"
+            : "bg-surface-container text-on-surface-variant ring-1 ring-inset ring-border-strong hover:bg-surface-container-hover hover:text-foreground",
         )}
       >
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}

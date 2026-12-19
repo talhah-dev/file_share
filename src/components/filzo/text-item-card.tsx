@@ -45,8 +45,8 @@ export function TextItemCard({
       className={cn(
         "group relative flex cursor-pointer overflow-visible rounded-[14px] transition-colors duration-150",
         item.pinned
-          ? "bg-[#1e1828] ring-1 ring-inset ring-primary/30 hover:bg-[#241d30]"
-          : "bg-[#191520] ring-1 ring-inset ring-white/[0.06] hover:bg-[#201b29]",
+          ? "bg-item-bg-pinned ring-1 ring-inset ring-primary/30 hover:bg-item-bg-pinned-hover"
+          : "bg-item-bg ring-1 ring-inset ring-border hover:bg-item-bg-hover",
         highlighted && "ring-2 ring-inset ring-primary",
         isCard && "min-h-[144px] flex-col justify-between gap-4 p-4",
         isPack && "h-[208px] flex-col justify-between gap-3 p-4",

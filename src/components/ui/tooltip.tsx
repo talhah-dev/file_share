@@ -32,7 +32,7 @@ function TooltipContent({
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"
           className={cn(
-            "rounded-[8px] bg-popover px-2.5 py-1 text-[11.5px] font-medium text-on-surface-variant ring-1 ring-inset ring-white/[0.1]",
+            "rounded-[8px] bg-popover px-2.5 py-1 text-[11.5px] font-medium text-on-surface-variant ring-1 ring-inset ring-border-strong",
             "transition-[transform,opacity] duration-150 ease-out",
             "data-[starting-style]:scale-95 data-[starting-style]:opacity-0",
             "data-[ending-style]:scale-95 data-[ending-style]:opacity-0",

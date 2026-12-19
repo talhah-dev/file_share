@@ -1,11 +1,13 @@
 import { Suspense } from "react";
 import { FilzoApp } from "@/components/filzo/filzo-app";
 import { GitHubStars } from "@/components/ui/github-stars";
+import { ThemeToggler } from "@/components/ui/theme-toggler";
 
 export default function Home() {
   return (
     <>
-      <div className="fixed right-4 top-4 z-30 sm:right-6 sm:top-5">
+      <div className="fixed right-4 top-4 z-30 flex items-center gap-2 sm:right-6 sm:top-5">
+        <ThemeToggler defaultTheme="dark" />
         <Suspense
           fallback={
             <div
