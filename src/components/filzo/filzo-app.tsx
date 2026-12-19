@@ -15,9 +15,12 @@ import { TextItemCard } from "@/components/filzo/text-item-card";
 import { FileItemCard } from "@/components/filzo/file-item-card";
 import { ItemPreviewDialog } from "@/components/filzo/item-preview-dialog";
 import { DeleteAllDialog } from "@/components/filzo/delete-all-dialog";
+import { QrCodeDialog } from "@/components/filzo/qr-code-dialog";
+import { FullScreenDropOverlay } from "@/components/filzo/full-screen-drop-overlay";
 import { FilzoToast } from "@/components/filzo/filzo-toast";
 import { GooeySearch } from "@/components/ui/gooey-search";
 import { useFilzoStore } from "@/hooks/use-filzo-store";
+import { useGlobalDropPaste } from "@/hooks/use-global-drop-paste";
 import { useNetworkLoader } from "@/lib/hooks/use-network-loader";
 import { useThemeMode } from "@/lib/hooks/use-theme-mode";
 import { buildShareLink, copyToClipboard, sharePayload } from "@/lib/filzo-utils";
@@ -31,7 +34,19 @@ export function FilzoApp() {
   const theme = useThemeMode();
   const { showLoader, isOffline } = useNetworkLoader(store.isRefreshing, 350);
 
+  const { isDraggingFiles } = useGlobalDropPaste({
+    onFiles: (files) => {
+      store.setActiveTab("files");
+      store.addFiles(files);
+    },
+    onText: (text) => {
+      store.setActiveTab("text");
+      store.addText(text);
+    },
+  });
+
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [qrTarget, setQrTarget] = useState<PreviewTarget | null>(null);
   const [deleteAllOpen, setDeleteAllOpen] = useState(false);
   const [activeMenuItemId, setActiveMenuItemId] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -85,6 +100,11 @@ export function FilzoApp() {
     });
   };
 
+  const imageFiles = useMemo(
+    () => store.files.filter((f) => Boolean(f.previewUrl)),
+    [store.files],
+  );
+
   // Keep preview modal synced when pinning/deleting from inside it
   const resolvedPreview = useMemo<PreviewTarget | null>(() => {
     if (!previewTarget) return null;
@@ -133,6 +153,7 @@ export function FilzoApp() {
   return (
     <>
       <FilzoPageLoader visible={showLoader} isOffline={isOffline} />
+      <FullScreenDropOverlay visible={isDraggingFiles} onlySameIp={store.onlySameIp} />
 
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 pb-14 sm:px-6">
         <FilzoHero />
@@ -194,6 +215,7 @@ export function FilzoApp() {
                         onCopy={handleCopyText}
                         onTogglePin={store.togglePinText}
                         onShare={handleShareText}
+                        onQrCode={(target) => setQrTarget({ kind: "text", item: target })}
                         onDelete={store.deleteText}
                         onOpen={(target) => setPreviewTarget({ kind: "text", item: target })}
                         onMenuOpenChange={handleMenuOpenChange}
@@ -244,6 +266,7 @@ export function FilzoApp() {
                         onDownload={store.downloadFile}
                         onTogglePin={store.togglePinFile}
                         onShare={handleShareFile}
+                        onQrCode={(target) => setQrTarget({ kind: "file", item: target })}
                         onDelete={store.deleteFile}
                         onOpen={(target) => setPreviewTarget({ kind: "file", item: target })}
                         onMenuOpenChange={handleMenuOpenChange}
@@ -269,8 +292,10 @@ export function FilzoApp() {
 
       <ItemPreviewDialog
         target={resolvedPreview}
+        imageFiles={imageFiles}
         now={store.now}
         onClose={() => setPreviewTarget(null)}
+        onSelectFile={(file) => setPreviewTarget({ kind: "file", item: file })}
         onCopyText={handleCopyText}
         onCopyFileLink={handleCopyFileLink}
         onDownloadFile={store.downloadFile}
@@ -278,8 +303,15 @@ export function FilzoApp() {
         onTogglePinFile={store.togglePinFile}
         onShareText={handleShareText}
         onShareFile={handleShareFile}
+        onQrCode={setQrTarget}
         onDeleteText={store.deleteText}
         onDeleteFile={store.deleteFile}
+      />
+
+      <QrCodeDialog
+        target={qrTarget}
+        onClose={() => setQrTarget(null)}
+        onToast={store.showToast}
       />
 
       <DeleteAllDialog

@@ -19,6 +19,7 @@ export interface FileItemCardProps {
   onDownload: (item: SharedFileItem) => void;
   onTogglePin: (id: string) => void;
   onShare: (item: SharedFileItem) => void;
+  onQrCode: (item: SharedFileItem) => void;
   onDelete: (id: string) => void;
   onOpen: (item: SharedFileItem) => void;
   onMenuOpenChange: (id: string, open: boolean) => void;
@@ -34,6 +35,7 @@ export function FileItemCard({
   onDownload,
   onTogglePin,
   onShare,
+  onQrCode,
   onDelete,
   onOpen,
   onMenuOpenChange,
@@ -131,6 +133,7 @@ export function FileItemCard({
             onDownload={() => onDownload(item)}
             onTogglePin={() => onTogglePin(item.id)}
             onShare={() => onShare(item)}
+            onQrCode={() => onQrCode(item)}
             onDelete={() => onDelete(item.id)}
             onMenuOpenChange={(open) => onMenuOpenChange(item.id, open)}
           />

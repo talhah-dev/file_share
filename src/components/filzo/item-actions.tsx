@@ -10,6 +10,7 @@ import {
   Trash2,
   Download,
   Maximize2,
+  QrCode,
 } from "lucide-react";
 import {
   DropdownMenu5,
@@ -24,6 +25,7 @@ export interface ItemActionsProps {
   onCopy: () => void;
   onTogglePin: () => void;
   onShare: () => void;
+  onQrCode: () => void;
   onDelete: () => void;
   onOpen?: () => void;
   onDownload?: () => void;
@@ -43,6 +45,7 @@ export function ItemActions({
   onCopy,
   onTogglePin,
   onShare,
+  onQrCode,
   onDelete,
   onOpen,
   onDownload,
@@ -87,6 +90,13 @@ export function ItemActions({
       icon: <Share2 />,
       iconHoverClassName: "group-data-[highlighted]:translate-x-0.5 group-data-[highlighted]:scale-105",
       onSelect: onShare,
+    },
+    {
+      id: "qr-code",
+      label: "QR code",
+      icon: <QrCode />,
+      iconHoverClassName: "group-data-[highlighted]:scale-110",
+      onSelect: onQrCode,
     },
     {
       id: "delete",
