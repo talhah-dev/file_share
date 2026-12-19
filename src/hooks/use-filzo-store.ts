@@ -208,6 +208,11 @@ export function useFilzoStore() {
     [showToast],
   );
 
+  const clearTexts = useCallback(() => {
+    setTexts([]);
+    showToast("Deleted all texts", "destructive");
+  }, [showToast]);
+
   const addFiles = useCallback(
     (selectedFiles: File[]) => {
       if (selectedFiles.length === 0) return;
@@ -322,6 +327,17 @@ export function useFilzoStore() {
     [showToast],
   );
 
+  const clearFiles = useCallback(() => {
+    setFiles((prev) => {
+      for (const file of prev) {
+        if (file.downloadUrl) URL.revokeObjectURL(file.downloadUrl);
+      }
+      return [];
+    });
+    setUploadQueue([]);
+    showToast("Deleted all files", "destructive");
+  }, [showToast]);
+
   const downloadFile = useCallback(
     (item: SharedFileItem) => {
       if (item.downloadUrl) {
@@ -416,11 +432,13 @@ export function useFilzoStore() {
     togglePinText,
     toggleScopeText,
     deleteText,
+    clearTexts,
     addFiles,
     removeQueueItem,
     togglePinFile,
     toggleScopeFile,
     deleteFile,
+    clearFiles,
     downloadFile,
     refresh,
   };

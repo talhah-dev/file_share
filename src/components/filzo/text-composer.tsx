@@ -6,10 +6,15 @@ import { cn } from "@/lib/utils";
 
 export interface TextComposerProps {
   onlySameIp: boolean;
+  expanded?: boolean;
   onSend: (text: string) => boolean;
 }
 
-export function TextComposer({ onlySameIp, onSend }: TextComposerProps) {
+export function TextComposer({
+  onlySameIp,
+  expanded = false,
+  onSend,
+}: TextComposerProps) {
   const [value, setValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canSend = value.trim().length > 0;
@@ -19,7 +24,7 @@ export function TextComposer({ onlySameIp, onSend }: TextComposerProps) {
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
+  }, [value, expanded]);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -42,10 +47,13 @@ export function TextComposer({ onlySameIp, onSend }: TextComposerProps) {
             handleSubmit();
           }
         }}
-        rows={3}
+        rows={expanded ? 8 : 3}
         placeholder="Paste link, note, or code…"
         aria-label="Text to share"
-        className="min-h-[84px] w-full resize-none overflow-hidden bg-transparent px-1.5 py-1 text-[15px] leading-[1.6] text-foreground placeholder:text-on-surface-subtle outline-none"
+        className={cn(
+          "w-full resize-none overflow-hidden bg-transparent px-1.5 py-1 text-[15px] leading-[1.6] text-foreground placeholder:text-on-surface-subtle outline-none transition-[min-height] duration-200 ease-out",
+          expanded ? "min-h-[220px]" : "min-h-[84px]",
+        )}
       />
 
       <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-border pt-2.5">

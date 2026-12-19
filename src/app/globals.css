@@ -265,16 +265,55 @@
   }
 }
 
-/* Native <dialog> scroll containment & backdrop */
+/* Native <dialog> scroll containment, smooth top-layer transitions & backdrop */
+dialog.filzo-dialog {
+  opacity: 0;
+  transform: scale(0.95) translateY(8px);
+  transition:
+    opacity 0.22s cubic-bezier(0.23, 1, 0.32, 1),
+    transform 0.22s cubic-bezier(0.23, 1, 0.32, 1),
+    overlay 0.22s allow-discrete,
+    display 0.22s allow-discrete;
+}
+
+dialog.filzo-dialog[open] {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+@starting-style {
+  dialog.filzo-dialog[open] {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+}
+
 dialog.filzo-dialog:modal {
   overscroll-behavior: contain;
 }
 
 dialog.filzo-dialog::backdrop {
-  background-color: rgba(9, 8, 11, 0.6);
-  backdrop-filter: blur(6px);
+  background-color: rgba(9, 8, 11, 0);
+  backdrop-filter: blur(0px);
   overflow: hidden;
   overscroll-behavior: contain;
+  transition:
+    background-color 0.22s cubic-bezier(0.23, 1, 0.32, 1),
+    backdrop-filter 0.22s cubic-bezier(0.23, 1, 0.32, 1),
+    overlay 0.22s allow-discrete,
+    display 0.22s allow-discrete;
+}
+
+dialog.filzo-dialog[open]::backdrop {
+  background-color: rgba(9, 8, 11, 0.6);
+  backdrop-filter: blur(6px);
+}
+
+@starting-style {
+  dialog.filzo-dialog[open]::backdrop {
+    background-color: rgba(9, 8, 11, 0);
+    backdrop-filter: blur(0px);
+  }
 }
 
 /* Accessible toggle switch styling */

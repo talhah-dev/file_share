@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { Trash2 } from "lucide-react";
 import { FileUpload } from "@/components/ui/file-upload-2";
 import { AnimatedLayout } from "@/components/ui/animated-layout";
 import { AnimatedFooter } from "@/components/ui/animated-footer";
@@ -13,6 +14,7 @@ import { TextComposer } from "@/components/filzo/text-composer";
 import { TextItemCard } from "@/components/filzo/text-item-card";
 import { FileItemCard } from "@/components/filzo/file-item-card";
 import { ItemPreviewDialog } from "@/components/filzo/item-preview-dialog";
+import { DeleteAllDialog } from "@/components/filzo/delete-all-dialog";
 import { FilzoToast } from "@/components/filzo/filzo-toast";
 import { GooeySearch } from "@/components/ui/gooey-search";
 import { useFilzoStore } from "@/hooks/use-filzo-store";
@@ -30,6 +32,7 @@ export function FilzoApp() {
   const { showLoader, isOffline } = useNetworkLoader(store.isRefreshing, 350);
 
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [deleteAllOpen, setDeleteAllOpen] = useState(false);
   const [activeMenuItemId, setActiveMenuItemId] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
@@ -93,11 +96,7 @@ export function FilzoApp() {
     return fresh ? { kind: "file", item: fresh } : null;
   }, [previewTarget, store.texts, store.files]);
 
-  const listMeta = (
-    <span className="rounded-full bg-black/[0.04] px-2 py-0.5 font-mono text-[11px] text-on-surface-subtle ring-1 ring-inset ring-border dark:bg-white/[0.04]">
-      {store.activeTab === "text" ? store.allTextsCount : store.allFilesCount}
-    </span>
-  );
+  const activeCount = store.activeTab === "text" ? store.allTextsCount : store.allFilesCount;
 
   const searchControl = (
     <GooeySearch
@@ -110,14 +109,35 @@ export function FilzoApp() {
     />
   );
 
+  const deleteAllButton = (
+    <AnimatePresence initial={false}>
+      {activeCount > 0 && (
+        <motion.button
+          key="delete-all-btn"
+          type="button"
+          initial={{ opacity: 0, scale: 0.85 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.85 }}
+          transition={{ duration: 0.16, ease: EASE_OUT }}
+          onClick={() => setDeleteAllOpen(true)}
+          aria-label={store.activeTab === "text" ? "Delete all texts" : "Delete all files"}
+          title={store.activeTab === "text" ? "Delete all texts" : "Delete all files"}
+          className="filzo-surface-interactive inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[11px] text-muted-foreground outline-none transition-colors hover:bg-destructive/15 hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Trash2 className="size-4" />
+        </motion.button>
+      )}
+    </AnimatePresence>
+  );
+
   return (
     <>
       <FilzoPageLoader visible={showLoader} isOffline={isOffline} />
 
-      <div className="mx-auto flex w-full max-w-[780px] flex-1 flex-col px-4 pb-14 sm:px-6">
+      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 pb-14 sm:px-6">
         <FilzoHero />
 
-        <main className="mt-4 flex flex-1 flex-col gap-5 sm:mt-6">
+        <main className="mt-8 flex flex-1 flex-col gap-5 sm:mt-6">
           <FilzoToolbar
             activeTab={store.activeTab}
             onTabChange={(tab) => {
@@ -144,43 +164,43 @@ export function FilzoApp() {
                 transition={{ duration: 0.18, ease: EASE_OUT }}
                 className="flex flex-col gap-6"
               >
-                <TextComposer onlySameIp={store.onlySameIp} onSend={store.addText} />
-
-                <AnimatedLayout<SharedTextItem>
-                  items={store.texts}
-                  view={store.viewMode}
-                  onViewChange={store.setViewMode}
-                  heading={store.onlySameIp ? "Same IP texts" : "Shared texts"}
-                  meta={listMeta}
-                  headerActions={searchControl}
-                  activeItemId={activeMenuItemId}
-                  layoutId="filzo-texts"
-                  emptyState={
-                    <div className="flex min-h-[140px] flex-col items-center justify-center gap-1 text-center text-[13px] text-on-surface-subtle">
-                      <span>{store.searchQuery ? "No matching text." : "No text shared yet."}</span>
-                      {store.onlySameIp && !store.searchQuery && (
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          Showing only {store.userIp}
-                        </span>
-                      )}
-                    </div>
-                  }
-                  renderItem={(item, view, index) => (
-                    <TextItemCard
-                      item={item}
-                      view={view}
-                      index={index}
-                      now={store.now}
-                      highlighted={highlightedId === item.id}
-                      onCopy={handleCopyText}
-                      onTogglePin={store.togglePinText}
-                      onShare={handleShareText}
-                      onDelete={store.deleteText}
-                      onOpen={(target) => setPreviewTarget({ kind: "text", item: target })}
-                      onMenuOpenChange={handleMenuOpenChange}
-                    />
-                  )}
+                <TextComposer
+                  onlySameIp={store.onlySameIp}
+                  expanded={store.allTextsCount === 0 && !store.searchQuery.trim()}
+                  onSend={store.addText}
                 />
+
+                {(store.allTextsCount > 0 || store.searchQuery.trim().length > 0) && (
+                  <AnimatedLayout<SharedTextItem>
+                    items={store.texts}
+                    view={store.viewMode}
+                    onViewChange={store.setViewMode}
+                    headerLeft={searchControl}
+                    headerActions={deleteAllButton}
+                    activeItemId={activeMenuItemId}
+                    layoutId="filzo-texts"
+                    emptyState={
+                      <div className="flex min-h-[120px] items-center justify-center text-[13px] text-on-surface-subtle">
+                        No matching text.
+                      </div>
+                    }
+                    renderItem={(item, view, index) => (
+                      <TextItemCard
+                        item={item}
+                        view={view}
+                        index={index}
+                        now={store.now}
+                        highlighted={highlightedId === item.id}
+                        onCopy={handleCopyText}
+                        onTogglePin={store.togglePinText}
+                        onShare={handleShareText}
+                        onDelete={store.deleteText}
+                        onOpen={(target) => setPreviewTarget({ kind: "text", item: target })}
+                        onMenuOpenChange={handleMenuOpenChange}
+                      />
+                    )}
+                  />
+                )}
               </motion.section>
             ) : (
               <motion.section
@@ -199,42 +219,38 @@ export function FilzoApp() {
                   onFileRemove={store.removeQueueItem}
                 />
 
-                <AnimatedLayout<SharedFileItem>
-                  items={store.files}
-                  view={store.viewMode}
-                  onViewChange={store.setViewMode}
-                  heading={store.onlySameIp ? "Same IP files" : "Shared files"}
-                  meta={listMeta}
-                  headerActions={searchControl}
-                  activeItemId={activeMenuItemId}
-                  layoutId="filzo-files"
-                  emptyState={
-                    <div className="flex min-h-[140px] flex-col items-center justify-center gap-1 text-center text-[13px] text-on-surface-subtle">
-                      <span>{store.searchQuery ? "No matching files." : "No files shared yet."}</span>
-                      {store.onlySameIp && !store.searchQuery && (
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          Showing only {store.userIp}
-                        </span>
-                      )}
-                    </div>
-                  }
-                  renderItem={(item, view, index) => (
-                    <FileItemCard
-                      item={item}
-                      view={view}
-                      index={index}
-                      now={store.now}
-                      highlighted={highlightedId === item.id}
-                      onCopyLink={handleCopyFileLink}
-                      onDownload={store.downloadFile}
-                      onTogglePin={store.togglePinFile}
-                      onShare={handleShareFile}
-                      onDelete={store.deleteFile}
-                      onOpen={(target) => setPreviewTarget({ kind: "file", item: target })}
-                      onMenuOpenChange={handleMenuOpenChange}
-                    />
-                  )}
-                />
+                {(store.allFilesCount > 0 || store.searchQuery.trim().length > 0) && (
+                  <AnimatedLayout<SharedFileItem>
+                    items={store.files}
+                    view={store.viewMode}
+                    onViewChange={store.setViewMode}
+                    headerLeft={searchControl}
+                    headerActions={deleteAllButton}
+                    activeItemId={activeMenuItemId}
+                    layoutId="filzo-files"
+                    emptyState={
+                      <div className="flex min-h-[120px] items-center justify-center text-[13px] text-on-surface-subtle">
+                        No matching files.
+                      </div>
+                    }
+                    renderItem={(item, view, index) => (
+                      <FileItemCard
+                        item={item}
+                        view={view}
+                        index={index}
+                        now={store.now}
+                        highlighted={highlightedId === item.id}
+                        onCopyLink={handleCopyFileLink}
+                        onDownload={store.downloadFile}
+                        onTogglePin={store.togglePinFile}
+                        onShare={handleShareFile}
+                        onDelete={store.deleteFile}
+                        onOpen={(target) => setPreviewTarget({ kind: "file", item: target })}
+                        onMenuOpenChange={handleMenuOpenChange}
+                      />
+                    )}
+                  />
+                )}
               </motion.section>
             )}
           </AnimatePresence>
@@ -264,6 +280,18 @@ export function FilzoApp() {
         onShareFile={handleShareFile}
         onDeleteText={store.deleteText}
         onDeleteFile={store.deleteFile}
+      />
+
+      <DeleteAllDialog
+        open={deleteAllOpen}
+        tab={store.activeTab}
+        count={activeCount}
+        onCancel={() => setDeleteAllOpen(false)}
+        onConfirm={() => {
+          if (store.activeTab === "text") store.clearTexts();
+          else store.clearFiles();
+          setPreviewTarget(null);
+        }}
       />
 
       <FilzoToast toast={store.toast} />

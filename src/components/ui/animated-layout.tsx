@@ -95,6 +95,8 @@ export interface AnimatedLayoutProps<T extends AnimatedLayoutItem> {
   onViewChange?: (view: ViewMode) => void;
   heading?: React.ReactNode;
   meta?: React.ReactNode;
+  headerLeft?: React.ReactNode;
+  headerCenter?: React.ReactNode;
   headerActions?: React.ReactNode;
   emptyState?: React.ReactNode;
   activeItemId?: string | null;
@@ -115,6 +117,8 @@ export function AnimatedLayout<T extends AnimatedLayoutItem>({
   onViewChange,
   heading,
   meta,
+  headerLeft,
+  headerCenter,
   headerActions,
   emptyState,
   activeItemId,
@@ -136,8 +140,14 @@ export function AnimatedLayout<T extends AnimatedLayoutItem>({
   return (
     <div className={cn("w-full select-none", className)}>
       <div className="flex w-full flex-col gap-3">
-        <div className="flex w-full flex-wrap items-center justify-between gap-3">
+        <div
+          className={cn(
+            "flex w-full flex-wrap items-center justify-between gap-3",
+            headerCenter && "grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_auto_1fr]",
+          )}
+        >
           <div className="flex min-w-0 items-center gap-2.5">
+            {headerLeft}
             {heading && (
               <h2 className="truncate text-[15px] font-medium tracking-[-0.015em] text-on-surface-variant">
                 {heading}
@@ -146,8 +156,13 @@ export function AnimatedLayout<T extends AnimatedLayoutItem>({
             {meta}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {headerActions}
+          {headerCenter && (
+            <div className="order-3 col-span-2 flex items-center justify-center sm:order-none sm:col-span-1">
+              {headerCenter}
+            </div>
+          )}
+
+          <div className="flex shrink-0 items-center gap-2 justify-self-end">
             <nav
               aria-label="Change layout"
               className="filzo-surface flex w-fit shrink-0 items-center gap-0.5 rounded-[11px] p-1"
@@ -163,6 +178,7 @@ export function AnimatedLayout<T extends AnimatedLayoutItem>({
                 />
               ))}
             </nav>
+            {headerActions}
           </div>
         </div>
 

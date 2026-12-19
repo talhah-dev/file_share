@@ -49,12 +49,12 @@ export function FilzoHero() {
   const useParticles = Boolean(textSrc && !reducedMotion && !webglFailed);
 
   return (
-    <header className="relative flex w-full flex-col items-center pt-6 pb-2 sm:pt-8 sm:pb-3">
-      <div className="relative flex h-[116px] w-full max-w-[560px] items-center justify-center sm:h-[148px] sm:max-w-[680px]">
-        {/* Accessible & instant first-paint heading; fades smoothly once particles mount */}
+    <header className="relative flex w-full items-center justify-between pt-4 pb-5 pr-[120px] sm:flex-col sm:justify-center sm:pt-8 sm:pb-4 sm:pr-0">
+      <div className="relative flex h-9 w-full items-center justify-start sm:h-[148px] sm:max-w-[680px] sm:justify-center">
+        {/* Crisp left-aligned wordmark on mobile (matches px-4 / right-4 margins); desktop swaps to InteractiveParticles */}
         <h1
-          className={`pointer-events-none select-none text-center text-[54px] font-bold leading-[1.04] tracking-[-0.045em] text-foreground transition-opacity duration-300 sm:text-[72px] ${
-            useParticles && ready ? "opacity-0" : "opacity-100"
+          className={`pointer-events-none select-none text-left text-[28px] font-bold leading-none tracking-[-0.045em] text-foreground transition-opacity duration-300 sm:text-center sm:text-[72px] ${
+            useParticles && ready ? "opacity-100 sm:opacity-0" : "opacity-100"
           }`}
         >
           Filzo<span className="text-primary">.</span>
@@ -63,7 +63,7 @@ export function FilzoHero() {
         {useParticles && textSrc && (
           <div
             aria-hidden="true"
-            className={`absolute inset-0 transition-opacity duration-300 ${
+            className={`absolute inset-0 hidden transition-opacity duration-300 sm:block ${
               ready ? "opacity-100" : "opacity-0"
             }`}
           >
