@@ -4,6 +4,12 @@ import "./globals.css";
 import { cn } from "@/lib/utils";
 import { QueryProvider } from "@/components/providers/query-provider";
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://filzo.app";
+const SITE_NAME = "Filzo";
+const SITE_TITLE = "Filzo — Share text & files";
+const SITE_DESCRIPTION =
+  "Minimal, fast text and file sharing. Paste links, code, or upload any file globally or restrict access to your same Wi-Fi IP. Auto-expires in 30 days.";
+
 const dmSans = DM_Sans({
   subsets: ["latin"],
   variable: "--font-sans",
@@ -17,8 +23,68 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Filzo — Share text & files",
-  description: "Minimal text and file sharing — global or same Wi-Fi.",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: SITE_TITLE,
+    template: `%s · ${SITE_NAME}`,
+  },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  keywords: [
+    "Filzo",
+    "file share",
+    "text share",
+    "share files online",
+    "instant file transfer",
+    "same wifi file sharing",
+    "clipboard share",
+    "QR code share",
+  ],
+  authors: [{ name: "Filzo" }],
+  creator: "Filzo",
+  publisher: "Filzo",
+  category: "utilities",
+  alternates: {
+    canonical: "/",
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: SITE_URL,
+    siteName: SITE_NAME,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: "/opengraph-image",
+        width: 1200,
+        height: 630,
+        alt: "Filzo — Share text & files globally or on the same Wi-Fi",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: ["/twitter-image"],
+  },
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
+    shortcut: ["/icon.svg"],
+  },
   other: {
     "color-scheme": "dark light",
   },
@@ -32,6 +98,21 @@ export const viewport: Viewport = {
   colorScheme: "dark light",
 };
 
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: SITE_NAME,
+  url: SITE_URL,
+  description: SITE_DESCRIPTION,
+  applicationCategory: "UtilitiesApplication",
+  operatingSystem: "Any",
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+  },
+};
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
@@ -40,9 +121,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={cn("dark h-full antialiased", dmSans.variable, geistMono.variable)}
     >
       <body className="min-h-full flex flex-col bg-background text-foreground font-sans overflow-x-clip">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        />
         <QueryProvider>{children}</QueryProvider>
       </body>
     </html>
   );
 }
-
