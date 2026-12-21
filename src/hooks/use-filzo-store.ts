@@ -351,6 +351,9 @@ export function useFilzoStore() {
   }, [filesQuery.data, searchQuery]);
 
   const isInitialLoading = textsQuery.isLoading || filesQuery.isLoading;
+  const isTextsLoading = textsQuery.isLoading;
+  const isFilesLoading = filesQuery.isLoading;
+  const isSendingText = createTextMutation.isPending;
 
   return {
     activeTab,
@@ -362,6 +365,9 @@ export function useFilzoStore() {
     searchQuery,
     setSearchQuery,
     isInitialLoading,
+    isTextsLoading,
+    isFilesLoading,
+    isSendingText,
     isRefreshing,
     now,
     userIp,

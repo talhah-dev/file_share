@@ -18,6 +18,11 @@ import { DeleteAllDialog } from "@/components/filzo/delete-all-dialog";
 import { QrCodeDialog } from "@/components/filzo/qr-code-dialog";
 import { FullScreenDropOverlay } from "@/components/filzo/full-screen-drop-overlay";
 import { FilzoToast } from "@/components/filzo/filzo-toast";
+import {
+  FileListSkeleton,
+  TextItemSkeleton,
+  TextListSkeleton,
+} from "@/components/filzo/list-skeletons";
 import { GooeySearch } from "@/components/ui/gooey-search";
 import { useFilzoStore } from "@/hooks/use-filzo-store";
 import { useGlobalDropPaste } from "@/hooks/use-global-drop-paste";
@@ -32,10 +37,7 @@ const FOOTER_HEADING = ["Filzo"];
 export function FilzoApp() {
   const store = useFilzoStore();
   const theme = useThemeMode();
-  const { showLoader, isOffline } = useNetworkLoader(
-    store.isInitialLoading || store.isRefreshing,
-    350,
-  );
+  const { showLoader, isOffline } = useNetworkLoader(store.isRefreshing, 350);
 
   const { isDraggingFiles } = useGlobalDropPaste({
     onFiles: (files) => {
@@ -190,41 +192,65 @@ export function FilzoApp() {
               >
                 <TextComposer
                   onlySameIp={store.onlySameIp}
-                  expanded={store.allTextsCount === 0 && !store.searchQuery.trim()}
+                  expanded={
+                    !store.isTextsLoading &&
+                    !store.isSendingText &&
+                    store.allTextsCount === 0 &&
+                    !store.searchQuery.trim()
+                  }
                   onSend={store.addText}
                 />
 
-                {(store.allTextsCount > 0 || store.searchQuery.trim().length > 0) && (
-                  <AnimatedLayout<SharedTextItem>
-                    items={store.texts}
-                    view={store.viewMode}
-                    onViewChange={store.setViewMode}
-                    headerLeft={searchControl}
-                    headerActions={deleteAllButton}
-                    activeItemId={activeMenuItemId}
-                    layoutId="filzo-texts"
-                    emptyState={
-                      <div className="flex min-h-[120px] items-center justify-center text-[13px] text-on-surface-subtle">
-                        No matching text.
-                      </div>
-                    }
-                    renderItem={(item, view, index) => (
-                      <TextItemCard
-                        item={item}
-                        view={view}
-                        index={index}
-                        now={store.now}
-                        highlighted={highlightedId === item.id}
-                        onCopy={handleCopyText}
-                        onTogglePin={store.togglePinText}
-                        onShare={handleShareText}
-                        onQrCode={(target) => setQrTarget({ kind: "text", item: target })}
-                        onDelete={store.deleteText}
-                        onOpen={(target) => setPreviewTarget({ kind: "text", item: target })}
-                        onMenuOpenChange={handleMenuOpenChange}
+                {store.isTextsLoading ? (
+                  <TextListSkeleton count={3} />
+                ) : store.isSendingText && store.allTextsCount === 0 ? (
+                  <div
+                    role="status"
+                    aria-label="Sending text"
+                    className="filzo-panel w-full rounded-[16px] p-2.5"
+                  >
+                    <TextItemSkeleton />
+                  </div>
+                ) : (
+                  (store.allTextsCount > 0 || store.searchQuery.trim().length > 0) && (
+                    <div className="flex flex-col gap-2.5">
+                      {store.isSendingText && (
+                        <div role="status" aria-label="Sending text" className="filzo-panel rounded-[16px] p-2.5">
+                          <TextItemSkeleton />
+                        </div>
+                      )}
+                      <AnimatedLayout<SharedTextItem>
+                        items={store.texts}
+                        view={store.viewMode}
+                        onViewChange={store.setViewMode}
+                        headerLeft={searchControl}
+                        headerActions={deleteAllButton}
+                        activeItemId={activeMenuItemId}
+                        layoutId="filzo-texts"
+                        emptyState={
+                          <div className="flex min-h-[120px] items-center justify-center text-[13px] text-on-surface-subtle">
+                            No matching text.
+                          </div>
+                        }
+                        renderItem={(item, view, index) => (
+                          <TextItemCard
+                            item={item}
+                            view={view}
+                            index={index}
+                            now={store.now}
+                            highlighted={highlightedId === item.id}
+                            onCopy={handleCopyText}
+                            onTogglePin={store.togglePinText}
+                            onShare={handleShareText}
+                            onQrCode={(target) => setQrTarget({ kind: "text", item: target })}
+                            onDelete={store.deleteText}
+                            onOpen={(target) => setPreviewTarget({ kind: "text", item: target })}
+                            onMenuOpenChange={handleMenuOpenChange}
+                          />
+                        )}
                       />
-                    )}
-                  />
+                    </div>
+                  )
                 )}
               </motion.section>
             ) : (
@@ -244,38 +270,42 @@ export function FilzoApp() {
                   onFileRemove={store.removeQueueItem}
                 />
 
-                {(store.allFilesCount > 0 || store.searchQuery.trim().length > 0) && (
-                  <AnimatedLayout<SharedFileItem>
-                    items={store.files}
-                    view={store.viewMode}
-                    onViewChange={store.setViewMode}
-                    headerLeft={searchControl}
-                    headerActions={deleteAllButton}
-                    activeItemId={activeMenuItemId}
-                    layoutId="filzo-files"
-                    emptyState={
-                      <div className="flex min-h-[120px] items-center justify-center text-[13px] text-on-surface-subtle">
-                        No matching files.
-                      </div>
-                    }
-                    renderItem={(item, view, index) => (
-                      <FileItemCard
-                        item={item}
-                        view={view}
-                        index={index}
-                        now={store.now}
-                        highlighted={highlightedId === item.id}
-                        onCopyLink={handleCopyFileLink}
-                        onDownload={store.downloadFile}
-                        onTogglePin={store.togglePinFile}
-                        onShare={handleShareFile}
-                        onQrCode={(target) => setQrTarget({ kind: "file", item: target })}
-                        onDelete={store.deleteFile}
-                        onOpen={(target) => setPreviewTarget({ kind: "file", item: target })}
-                        onMenuOpenChange={handleMenuOpenChange}
-                      />
-                    )}
-                  />
+                {store.isFilesLoading ? (
+                  <FileListSkeleton count={3} />
+                ) : (
+                  (store.allFilesCount > 0 || store.searchQuery.trim().length > 0) && (
+                    <AnimatedLayout<SharedFileItem>
+                      items={store.files}
+                      view={store.viewMode}
+                      onViewChange={store.setViewMode}
+                      headerLeft={searchControl}
+                      headerActions={deleteAllButton}
+                      activeItemId={activeMenuItemId}
+                      layoutId="filzo-files"
+                      emptyState={
+                        <div className="flex min-h-[120px] items-center justify-center text-[13px] text-on-surface-subtle">
+                          No matching files.
+                        </div>
+                      }
+                      renderItem={(item, view, index) => (
+                        <FileItemCard
+                          item={item}
+                          view={view}
+                          index={index}
+                          now={store.now}
+                          highlighted={highlightedId === item.id}
+                          onCopyLink={handleCopyFileLink}
+                          onDownload={store.downloadFile}
+                          onTogglePin={store.togglePinFile}
+                          onShare={handleShareFile}
+                          onQrCode={(target) => setQrTarget({ kind: "file", item: target })}
+                          onDelete={store.deleteFile}
+                          onOpen={(target) => setPreviewTarget({ kind: "file", item: target })}
+                          onMenuOpenChange={handleMenuOpenChange}
+                        />
+                      )}
+                    />
+                  )
                 )}
               </motion.section>
             )}
