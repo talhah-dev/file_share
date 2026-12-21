@@ -1,15 +1,22 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  FILZO_STORAGE_KEY,
-  MOCK_USER_IP,
-  ONE_MONTH_MS,
-  SEED_FILES,
-  SEED_TEXTS,
-} from "@/lib/filzo-constants";
-import { getFileCategory, getFileExtension } from "@/lib/filzo-utils";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { FileUploadItem } from "@/components/ui/file-upload-2";
+import {
+  useCleanupMutation,
+  useClearFilesMutation,
+  useClearTextsMutation,
+  useCreateTextMutation,
+  useDeleteFileMutation,
+  useDeleteTextMutation,
+  useFilesQuery,
+  usePatchFileMutation,
+  usePatchTextMutation,
+  useTextsQuery,
+  useUploadFileMutation,
+} from "@/hooks/use-filzo-queries";
+import { filzoQueryKeys, type ApiScope } from "@/lib/query-keys";
 import type {
   FilzoTab,
   FilzoToastState,
@@ -18,44 +25,11 @@ import type {
   ViewMode,
 } from "@/types/filzo";
 
-interface PersistedState {
-  texts: SharedTextItem[];
-  files: Omit<SharedFileItem, "previewUrl" | "downloadUrl">[];
-}
-
-function createId(prefix: string): string {
+function createLocalId(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
   }
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function buildSeedState(now: number): { texts: SharedTextItem[]; files: SharedFileItem[] } {
-  const texts: SharedTextItem[] = SEED_TEXTS.map((s) => ({
-    id: s.id,
-    content: s.content,
-    pinned: s.pinned,
-    sameIpOnly: s.sameIpOnly,
-    senderIp: s.senderIp,
-    createdAt: now - s.ageMs,
-    expiresAt: now - s.ageMs + ONE_MONTH_MS,
-  }));
-
-  const files: SharedFileItem[] = SEED_FILES.map((s) => ({
-    id: s.id,
-    name: s.name,
-    size: s.size,
-    mimeType: s.mimeType,
-    extension: s.extension,
-    category: s.category,
-    pinned: s.pinned,
-    sameIpOnly: s.sameIpOnly,
-    senderIp: s.senderIp,
-    createdAt: now - s.ageMs,
-    expiresAt: now - s.ageMs + ONE_MONTH_MS,
-  }));
-
-  return { texts, files };
 }
 
 function sortItems<T extends { pinned: boolean; createdAt: number }>(list: T[]): T[] {
@@ -66,21 +40,37 @@ function sortItems<T extends { pinned: boolean; createdAt: number }>(list: T[]):
 }
 
 export function useFilzoStore() {
+  const queryClient = useQueryClient();
+
   const [activeTab, setActiveTab] = useState<FilzoTab>("text");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [onlySameIp, setOnlySameIp] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
   const [now, setNow] = useState<number | null>(null);
-
-  const [texts, setTexts] = useState<SharedTextItem[]>([]);
-  const [files, setFiles] = useState<SharedFileItem[]>([]);
   const [uploadQueue, setUploadQueue] = useState<FileUploadItem[]>([]);
   const [toast, setToast] = useState<FilzoToastState | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
-  const objectUrlsRef = useRef<string[]>([]);
+
+  const scope: ApiScope = onlySameIp ? "same-ip" : "all";
+
+  // Both lists are cached with staleTime: Infinity, so switching Text <-> Files
+  // never triggers a refetch until the user clicks Refresh or reloads the page.
+  const textsQuery = useTextsQuery(scope);
+  const filesQuery = useFilesQuery(scope);
+
+  const createTextMutation = useCreateTextMutation();
+  const patchTextMutation = usePatchTextMutation();
+  const deleteTextMutation = useDeleteTextMutation();
+  const clearTextsMutation = useClearTextsMutation();
+
+  const uploadFileMutation = useUploadFileMutation();
+  const patchFileMutation = usePatchFileMutation();
+  const deleteFileMutation = useDeleteFileMutation();
+  const clearFilesMutation = useClearFilesMutation();
+
+  const cleanupMutation = useCleanupMutation();
 
   const showToast = useCallback(
     (message: string, tone: FilzoToastState["tone"] = "default") => {
@@ -91,134 +81,107 @@ export function useFilzoStore() {
     [],
   );
 
-  // Hydrate deterministic state strictly after mount (Next.js 16 cacheComponents safe).
+  // Set client clock after mount for hydration-safe relative timestamps.
   useEffect(() => {
-    const currentNow = Date.now();
-    let initialTexts: SharedTextItem[] = [];
-    let initialFiles: SharedFileItem[] = [];
-
-    try {
-      const raw = localStorage.getItem(FILZO_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        initialTexts = (parsed.texts ?? []).filter((t) => t.expiresAt > currentNow);
-        initialFiles = (parsed.files ?? []).filter((f) => f.expiresAt > currentNow);
-      } else {
-        const seeded = buildSeedState(currentNow);
-        initialTexts = seeded.texts;
-        initialFiles = seeded.files;
-      }
-    } catch {
-      const seeded = buildSeedState(currentNow);
-      initialTexts = seeded.texts;
-      initialFiles = seeded.files;
-    }
-
-    startTransition(() => {
-      setNow(currentNow);
-      setTexts(initialTexts);
-      setFiles(initialFiles);
-      setHydrated(true);
-    });
-  }, []);
-
-  // Persist texts and file metadata to localStorage.
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      const payload: PersistedState = {
-        texts,
-        files: files.map((file) => {
-          const rest = { ...file };
-          delete rest.previewUrl;
-          delete rest.downloadUrl;
-          return rest;
-        }),
-      };
-      localStorage.setItem(FILZO_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore quota errors in restricted environments.
-    }
-  }, [texts, files, hydrated]);
-
-  // Revoke session object URLs on unmount.
-  useEffect(() => {
-    const urls = objectUrlsRef.current;
+    const tick = window.setTimeout(() => setNow(Date.now()), 0);
+    const interval = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => {
+      window.clearTimeout(tick);
+      window.clearInterval(interval);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-      for (const url of urls) URL.revokeObjectURL(url);
     };
   }, []);
+
+  const userIp = textsQuery.data?.clientIp ?? filesQuery.data?.clientIp ?? "";
 
   const addText = useCallback(
     (raw: string) => {
       const content = raw.trim();
       if (!content) return false;
-      const ts = Date.now();
-      const item: SharedTextItem = {
-        id: createId("txt"),
-        content,
-        pinned: false,
-        sameIpOnly: onlySameIp,
-        senderIp: MOCK_USER_IP,
-        createdAt: ts,
-        expiresAt: ts + ONE_MONTH_MS,
-      };
-      setNow(ts);
-      setTexts((prev) => [item, ...prev]);
-      showToast(onlySameIp ? "Sent · Same IP" : "Sent · Global", "success");
+      setNow(Date.now());
+
+      createTextMutation.mutate(
+        { content, sameIpOnly: onlySameIp },
+        {
+          onSuccess: () => {
+            showToast(onlySameIp ? "Sent · Same IP" : "Sent · Global", "success");
+          },
+          onError: (err) => {
+            showToast(err instanceof Error ? err.message : "Failed to send", "destructive");
+          },
+        },
+      );
       return true;
     },
-    [onlySameIp, showToast],
+    [onlySameIp, createTextMutation, showToast],
   );
 
   const togglePinText = useCallback(
     (id: string) => {
-      setTexts((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          const next = !item.pinned;
-          showToast(next ? "Pinned" : "Unpinned");
-          return { ...item, pinned: next };
-        }),
+      const current = textsQuery.data?.items.find((item) => item.id === id);
+      if (!current) return;
+      const next = !current.pinned;
+
+      patchTextMutation.mutate(
+        { id, pinned: next },
+        {
+          onSuccess: () => showToast(next ? "Pinned" : "Unpinned"),
+          onError: (err) => {
+            showToast(err instanceof Error ? err.message : "Failed to update", "destructive");
+          },
+        },
       );
     },
-    [showToast],
+    [textsQuery.data, patchTextMutation, showToast],
   );
 
   const toggleScopeText = useCallback(
     (id: string) => {
-      setTexts((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          const next = !item.sameIpOnly;
-          showToast(next ? "Restricted to same IP" : "Shared globally");
-          return { ...item, sameIpOnly: next };
-        }),
+      const current = textsQuery.data?.items.find((item) => item.id === id);
+      if (!current) return;
+      const next = !current.sameIpOnly;
+
+      patchTextMutation.mutate(
+        { id, sameIpOnly: next },
+        {
+          onSuccess: () => showToast(next ? "Restricted to same IP" : "Shared globally"),
+          onError: (err) => {
+            showToast(err instanceof Error ? err.message : "Failed to update", "destructive");
+          },
+        },
       );
     },
-    [showToast],
+    [textsQuery.data, patchTextMutation, showToast],
   );
 
   const deleteText = useCallback(
     (id: string) => {
-      setTexts((prev) => prev.filter((item) => item.id !== id));
-      showToast("Deleted", "destructive");
+      deleteTextMutation.mutate(id, {
+        onSuccess: () => showToast("Deleted", "destructive"),
+        onError: (err) => {
+          showToast(err instanceof Error ? err.message : "Failed to delete", "destructive");
+        },
+      });
     },
-    [showToast],
+    [deleteTextMutation, showToast],
   );
 
   const clearTexts = useCallback(() => {
-    setTexts([]);
-    showToast("Deleted all texts", "destructive");
-  }, [showToast]);
+    clearTextsMutation.mutate(scope, {
+      onSuccess: () => showToast("Deleted all texts", "destructive"),
+      onError: (err) => {
+        showToast(err instanceof Error ? err.message : "Failed to delete all", "destructive");
+      },
+    });
+  }, [clearTextsMutation, scope, showToast]);
 
   const addFiles = useCallback(
     (selectedFiles: File[]) => {
       if (selectedFiles.length === 0) return;
+      setNow(Date.now());
 
       const batch: FileUploadItem[] = selectedFiles.map((file) => ({
-        id: createId("upl"),
+        id: createLocalId("upl"),
         file,
         progress: 0,
         status: "uploading",
@@ -226,61 +189,43 @@ export function useFilzoStore() {
 
       setUploadQueue((prev) => [...batch, ...prev]);
 
-      batch.forEach((entry, idx) => {
-        const stepMs = 90 + idx * 35;
-        let currentProgress = 0;
+      batch.forEach(async (entry) => {
+        try {
+          await uploadFileMutation.mutateAsync({
+            file: entry.file,
+            sameIpOnly: onlySameIp,
+            onProgress: (percentage) => {
+              setUploadQueue((prev) =>
+                prev.map((q) => (q.id === entry.id ? { ...q, progress: percentage } : q)),
+              );
+            },
+          });
 
-        const interval = window.setInterval(() => {
-          currentProgress = Math.min(100, currentProgress + 28 + Math.round(Math.random() * 20));
           setUploadQueue((prev) =>
-            prev.map((q) => (q.id === entry.id ? { ...q, progress: currentProgress } : q)),
+            prev.map((q) =>
+              q.id === entry.id ? { ...q, progress: 100, status: "success" } : q,
+            ),
           );
 
-          if (currentProgress >= 100) {
-            window.clearInterval(interval);
-            const url = URL.createObjectURL(entry.file);
-            objectUrlsRef.current.push(url);
-            const category = getFileCategory(entry.file.name, entry.file.type);
-            const ext = getFileExtension(entry.file.name);
-            const ts = Date.now();
+          showToast(`Uploaded ${entry.file.name}`, "success");
 
-            const newFile: SharedFileItem = {
-              id: createId("file"),
-              name: entry.file.name,
-              size: entry.file.size,
-              mimeType: entry.file.type || "application/octet-stream",
-              extension: ext,
-              category,
-              previewUrl: category === "image" ? url : undefined,
-              downloadUrl: url,
-              pinned: false,
-              sameIpOnly: onlySameIp,
-              senderIp: MOCK_USER_IP,
-              createdAt: ts,
-              expiresAt: ts + ONE_MONTH_MS,
-            };
-
-            setNow(ts);
-            setFiles((prev) => [newFile, ...prev]);
-            setUploadQueue((prev) =>
-              prev.map((q) => (q.id === entry.id ? { ...q, progress: 100, status: "success" } : q)),
-            );
-
-            window.setTimeout(() => {
-              setUploadQueue((prev) => prev.filter((q) => q.id !== entry.id));
-            }, 1400);
-
-            showToast(
-              selectedFiles.length === 1
-                ? `Added ${entry.file.name}`
-                : `Added ${selectedFiles.length} files`,
-              "success",
-            );
-          }
-        }, stepMs);
+          window.setTimeout(() => {
+            setUploadQueue((prev) => prev.filter((q) => q.id !== entry.id));
+          }, 1200);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Upload failed";
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === entry.id
+                ? { ...q, status: "error", errorMessage: message }
+                : q,
+            ),
+          );
+          showToast(message, "destructive");
+        }
       });
     },
-    [onlySameIp, showToast],
+    [onlySameIp, uploadFileMutation, showToast],
   );
 
   const removeQueueItem = useCallback((id: string) => {
@@ -289,124 +234,123 @@ export function useFilzoStore() {
 
   const togglePinFile = useCallback(
     (id: string) => {
-      setFiles((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          const next = !item.pinned;
-          showToast(next ? "Pinned" : "Unpinned");
-          return { ...item, pinned: next };
-        }),
+      const current = filesQuery.data?.items.find((item) => item.id === id);
+      if (!current) return;
+      const next = !current.pinned;
+
+      patchFileMutation.mutate(
+        { id, pinned: next },
+        {
+          onSuccess: () => showToast(next ? "Pinned" : "Unpinned"),
+          onError: (err) => {
+            showToast(err instanceof Error ? err.message : "Failed to update", "destructive");
+          },
+        },
       );
     },
-    [showToast],
+    [filesQuery.data, patchFileMutation, showToast],
   );
 
   const toggleScopeFile = useCallback(
     (id: string) => {
-      setFiles((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          const next = !item.sameIpOnly;
-          showToast(next ? "Restricted to same IP" : "Shared globally");
-          return { ...item, sameIpOnly: next };
-        }),
+      const current = filesQuery.data?.items.find((item) => item.id === id);
+      if (!current) return;
+      const next = !current.sameIpOnly;
+
+      patchFileMutation.mutate(
+        { id, sameIpOnly: next },
+        {
+          onSuccess: () => showToast(next ? "Restricted to same IP" : "Shared globally"),
+          onError: (err) => {
+            showToast(err instanceof Error ? err.message : "Failed to update", "destructive");
+          },
+        },
       );
     },
-    [showToast],
+    [filesQuery.data, patchFileMutation, showToast],
   );
 
   const deleteFile = useCallback(
     (id: string) => {
-      setFiles((prev) => {
-        const target = prev.find((f) => f.id === id);
-        if (target?.downloadUrl) URL.revokeObjectURL(target.downloadUrl);
-        return prev.filter((f) => f.id !== id);
+      deleteFileMutation.mutate(id, {
+        onSuccess: () => showToast("Deleted", "destructive"),
+        onError: (err) => {
+          showToast(err instanceof Error ? err.message : "Failed to delete", "destructive");
+        },
       });
-      showToast("Deleted", "destructive");
     },
-    [showToast],
+    [deleteFileMutation, showToast],
   );
 
   const clearFiles = useCallback(() => {
-    setFiles((prev) => {
-      for (const file of prev) {
-        if (file.downloadUrl) URL.revokeObjectURL(file.downloadUrl);
-      }
-      return [];
+    clearFilesMutation.mutate(scope, {
+      onSuccess: () => {
+        setUploadQueue([]);
+        showToast("Deleted all files", "destructive");
+      },
+      onError: (err) => {
+        showToast(err instanceof Error ? err.message : "Failed to delete all", "destructive");
+      },
     });
-    setUploadQueue([]);
-    showToast("Deleted all files", "destructive");
-  }, [showToast]);
+  }, [clearFilesMutation, scope, showToast]);
 
   const downloadFile = useCallback(
     (item: SharedFileItem) => {
-      if (item.downloadUrl) {
-        const anchor = document.createElement("a");
-        anchor.href = item.downloadUrl;
-        anchor.download = item.name;
-        document.body.appendChild(anchor);
-        anchor.click();
-        document.body.removeChild(anchor);
-        showToast(`Downloading ${item.name}`, "success");
-        return;
-      }
-      // Demo placeholder download until backend storage is connected.
-      const blob = new Blob(
-        [
-          `Filzo placeholder for "${item.name}"\n`,
-          `Size: ${item.size} bytes\n`,
-          `Connect backend storage later to serve the real file.\n`,
-        ],
-        { type: "text/plain;charset=utf-8" },
-      );
-      const url = URL.createObjectURL(blob);
+      const href = item.downloadUrl || `/api/files/${item.id}/download`;
       const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `${item.name}.txt`;
+      anchor.href = href;
+      anchor.download = item.name;
+      anchor.rel = "noopener noreferrer";
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      URL.revokeObjectURL(url);
-      showToast("Preview stub downloaded (backend pending)");
+      showToast(`Downloading ${item.name}`, "success");
     },
     [showToast],
   );
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback(async () => {
     setIsRefreshing(true);
-    window.setTimeout(() => {
-      const ts = Date.now();
-      setNow(ts);
-      setTexts((prev) => prev.filter((t) => t.expiresAt > ts));
-      setFiles((prev) => prev.filter((f) => f.expiresAt > ts));
-      setIsRefreshing(false);
+    try {
+      await cleanupMutation.mutateAsync().catch(() => {
+        // Keep refresh resilient even if cleanup fails.
+      });
+      await Promise.all([
+        queryClient.refetchQueries({ queryKey: filzoQueryKeys.texts() }),
+        queryClient.refetchQueries({ queryKey: filzoQueryKeys.files() }),
+      ]);
+      setNow(Date.now());
       showToast("Refreshed");
-    }, 260);
-  }, [showToast]);
+    } catch {
+      showToast("Refresh failed", "destructive");
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [cleanupMutation, queryClient, showToast]);
 
-  const visibleTexts = useMemo(() => {
+  const visibleTexts = useMemo<SharedTextItem[]>(() => {
+    const raw = textsQuery.data?.items ?? [];
     const q = searchQuery.trim().toLowerCase();
-    const filtered = texts.filter((item) => {
-      if (onlySameIp && !(item.sameIpOnly && item.senderIp === MOCK_USER_IP)) return false;
-      if (!onlySameIp && item.sameIpOnly && item.senderIp !== MOCK_USER_IP) return false;
-      if (q && !item.content.toLowerCase().includes(q)) return false;
-      return true;
-    });
+    const filtered = q
+      ? raw.filter((item) => item.content.toLowerCase().includes(q))
+      : raw;
     return sortItems(filtered);
-  }, [texts, onlySameIp, searchQuery]);
+  }, [textsQuery.data, searchQuery]);
 
-  const visibleFiles = useMemo(() => {
+  const visibleFiles = useMemo<SharedFileItem[]>(() => {
+    const raw = filesQuery.data?.items ?? [];
     const q = searchQuery.trim().toLowerCase();
-    const filtered = files.filter((item) => {
-      if (onlySameIp && !(item.sameIpOnly && item.senderIp === MOCK_USER_IP)) return false;
-      if (!onlySameIp && item.sameIpOnly && item.senderIp !== MOCK_USER_IP) return false;
-      if (q && !item.name.toLowerCase().includes(q) && !item.extension.toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
+    const filtered = q
+      ? raw.filter(
+          (item) =>
+            item.name.toLowerCase().includes(q) ||
+            item.extension.toLowerCase().includes(q),
+        )
+      : raw;
     return sortItems(filtered);
-  }, [files, onlySameIp, searchQuery]);
+  }, [filesQuery.data, searchQuery]);
+
+  const isInitialLoading = textsQuery.isLoading || filesQuery.isLoading;
 
   return {
     activeTab,
@@ -417,10 +361,10 @@ export function useFilzoStore() {
     setOnlySameIp,
     searchQuery,
     setSearchQuery,
+    isInitialLoading,
     isRefreshing,
-    hydrated,
     now,
-    userIp: MOCK_USER_IP,
+    userIp,
     texts: visibleTexts,
     files: visibleFiles,
     allTextsCount: visibleTexts.length,

@@ -32,7 +32,10 @@ const FOOTER_HEADING = ["Filzo"];
 export function FilzoApp() {
   const store = useFilzoStore();
   const theme = useThemeMode();
-  const { showLoader, isOffline } = useNetworkLoader(store.isRefreshing, 350);
+  const { showLoader, isOffline } = useNetworkLoader(
+    store.isInitialLoading || store.isRefreshing,
+    350,
+  );
 
   const { isDraggingFiles } = useGlobalDropPaste({
     onFiles: (files) => {
