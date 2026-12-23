@@ -1,0 +1,669 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMotionValue } from "motion/react";
+import { ArrowLeft, Check, Loader2, Pencil, Send, Trash2 } from "lucide-react";
+import {
+  Message,
+  MessageAvatar,
+  MessageBubble,
+  MessageBubbleContent,
+  MessageContent,
+  MessageGroup,
+  MessageHeader,
+  MessageMarker,
+  MessageScroller,
+} from "@/components/agents/message";
+import { VoiceNote } from "@/components/agents/voice-note";
+import { VoiceNotePlayer } from "@/components/chat/voice-note-player";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ThemeToggler } from "@/components/ui/theme-toggler";
+import { cn } from "@/lib/utils";
+
+const SENDER_ID_KEY = "filzo.chat.senderId";
+const SENDER_NAME_KEY = "filzo.chat.senderName";
+const CHAT_QUERY_KEY = ["filzo", "chat", "messages"] as const;
+
+export interface ChatMessageItem {
+  id: string;
+  senderId: string;
+  senderName: string;
+  kind: "text" | "voice";
+  content: string;
+  audioUrl: string | null;
+  audioDurationMs: number | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+interface ChatListResponse {
+  ok: true;
+  items: ChatMessageItem[];
+  serverTime: number;
+}
+
+function getOrCreateIdentity(): { senderId: string; senderName: string } {
+  let senderId = "";
+  let senderName = "";
+  try {
+    senderId = localStorage.getItem(SENDER_ID_KEY) ?? "";
+    senderName = localStorage.getItem(SENDER_NAME_KEY) ?? "";
+  } catch {
+    // Ignore storage access errors
+  }
+
+  if (!senderId) {
+    senderId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `guest-${Math.random().toString(36).slice(2, 12)}`;
+    try {
+      localStorage.setItem(SENDER_ID_KEY, senderId);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
+  if (!senderName) {
+    const suffix = senderId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase() || "001";
+    senderName = `Guest-${suffix}`;
+    try {
+      localStorage.setItem(SENDER_NAME_KEY, senderName);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
+  return { senderId, senderName };
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/[\s-_]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0] ?? ""}${parts[1][0] ?? ""}`.toUpperCase();
+  }
+  return (name.trim().slice(0, 2) || "G").toUpperCase();
+}
+
+function formatClock(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function formatDayLabel(timestamp: number): string {
+  const d = new Date(timestamp);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return "Today";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+async function fetchChatMessages(): Promise<ChatListResponse> {
+  const res = await fetch("/api/chat?limit=150");
+  if (!res.ok) throw new Error("Failed to load messages");
+  return res.json() as Promise<ChatListResponse>;
+}
+
+function ChatLoadingSkeleton() {
+  return (
+    <div className="flex flex-col gap-4 px-4 py-6">
+      <div className="flex items-end gap-2">
+        <Skeleton className="size-7 rounded-full" />
+        <Skeleton className="h-12 w-48 rounded-2xl" />
+      </div>
+      <div className="flex items-end justify-end gap-2">
+        <Skeleton className="h-10 w-40 rounded-2xl" />
+        <Skeleton className="size-7 rounded-full" />
+      </div>
+      <div className="flex items-end gap-2">
+        <Skeleton className="size-7 rounded-full" />
+        <Skeleton className="h-14 w-56 rounded-2xl" />
+      </div>
+    </div>
+  );
+}
+
+export function ChatRoom() {
+  const queryClient = useQueryClient();
+  const [identity, setIdentity] = useState<{ senderId: string; senderName: string } | null>(null);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [draft, setDraft] = useState("");
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
+
+  // Audio recording refs
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const shouldSendOnStopRef = useRef(false);
+  const pendingDurationRef = useRef(0);
+  const micLevel = useMotionValue(0);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      const next = getOrCreateIdentity();
+      setIdentity(next);
+      setNameDraft(next.senderName);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  // Poll every 2 seconds while /chat is open (Option 1 — Vercel-friendly near-realtime).
+  const chatQuery = useQuery({
+    queryKey: CHAT_QUERY_KEY,
+    queryFn: fetchChatMessages,
+    staleTime: 0,
+    refetchInterval: 2000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+  });
+
+  const markFresh = useCallback((id: string) => {
+    setFreshIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, []);
+
+  const sendTextMutation = useMutation({
+    mutationFn: async (content: string) => {
+      if (!identity) throw new Error("Initializing identity…");
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          senderId: identity.senderId,
+          senderName: identity.senderName,
+          content,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to send");
+      return data.item as ChatMessageItem;
+    },
+    onSuccess: (created) => {
+      setErrorMsg(null);
+      markFresh(created.id);
+      queryClient.setQueryData<ChatListResponse>(CHAT_QUERY_KEY, (old) => {
+        if (!old) return { ok: true, items: [created], serverTime: created.createdAt };
+        if (old.items.some((m) => m.id === created.id)) return old;
+        return { ...old, items: [...old.items, created] };
+      });
+    },
+    onError: (err) => {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to send message");
+    },
+  });
+
+  const sendVoiceMutation = useMutation({
+    mutationFn: async (input: { blob: Blob; durationMs: number }) => {
+      if (!identity) throw new Error("Initializing identity…");
+      const ext = input.blob.type.includes("mp4")
+        ? "m4a"
+        : input.blob.type.includes("ogg")
+          ? "ogg"
+          : "webm";
+      const file = new File([input.blob], `voice-${Date.now()}.${ext}`, {
+        type: input.blob.type || "audio/webm",
+      });
+      const formData = new FormData();
+      formData.append("audio", file);
+      formData.append("senderId", identity.senderId);
+      formData.append("senderName", identity.senderName);
+      formData.append("durationMs", String(Math.round(input.durationMs)));
+
+      const res = await fetch("/api/chat", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to send voice note");
+      return data.item as ChatMessageItem;
+    },
+    onSuccess: (created) => {
+      setErrorMsg(null);
+      markFresh(created.id);
+      queryClient.setQueryData<ChatListResponse>(CHAT_QUERY_KEY, (old) => {
+        if (!old) return { ok: true, items: [created], serverTime: created.createdAt };
+        if (old.items.some((m) => m.id === created.id)) return old;
+        return { ...old, items: [...old.items, created] };
+      });
+    },
+    onError: (err) => {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to upload voice note");
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      if (!identity) throw new Error("Missing identity");
+      const res = await fetch(`/api/chat/${id}`, {
+        method: "DELETE",
+        headers: { "x-sender-id": identity.senderId },
+      });
+      if (!res.ok) throw new Error("Failed to delete");
+      return id;
+    },
+    onMutate: (id) => {
+      setDeletingIds((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+    },
+    onSuccess: (deletedId) => {
+      queryClient.setQueryData<ChatListResponse>(CHAT_QUERY_KEY, (old) => {
+        if (!old) return old;
+        return { ...old, items: old.items.filter((m) => m.id !== deletedId) };
+      });
+    },
+    onError: (err) => {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to delete message");
+    },
+    onSettled: (_data, _error, id) => {
+      setDeletingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    },
+  });
+
+  const stopAudioCapture = useCallback(() => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    mediaStreamRef.current = null;
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    micLevel.set(0);
+  }, [micLevel]);
+
+  const handleRecordStart = useCallback(async () => {
+    setErrorMsg(null);
+    chunksRef.current = [];
+    shouldSendOnStopRef.current = false;
+
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setErrorMsg("Microphone not supported in this browser");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (evt) => {
+        if (evt.data.size > 0) chunksRef.current.push(evt.data);
+      };
+
+      recorder.onstop = () => {
+        const shouldSend = shouldSendOnStopRef.current;
+        const durationMs = pendingDurationRef.current;
+        const recorded = new Blob(chunksRef.current, {
+          type: recorder.mimeType || "audio/webm",
+        });
+        chunksRef.current = [];
+        stopAudioCapture();
+
+        if (shouldSend && recorded.size > 0) {
+          sendVoiceMutation.mutate({ blob: recorded, durationMs });
+        }
+      };
+
+      recorder.start();
+
+      // Live mic level meter for VoiceNote waveform
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        audioCtxRef.current = ctx;
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+
+        const tick = () => {
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = (data[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / data.length);
+          micLevel.set(Math.min(1, rms * 4.2));
+          rafRef.current = requestAnimationFrame(tick);
+        };
+        rafRef.current = requestAnimationFrame(tick);
+      }
+    } catch {
+      setErrorMsg("Microphone permission denied");
+      stopAudioCapture();
+    }
+  }, [micLevel, sendVoiceMutation, stopAudioCapture]);
+
+  const handleVoiceDiscard = useCallback(() => {
+    shouldSendOnStopRef.current = false;
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== "inactive") rec.stop();
+    else stopAudioCapture();
+  }, [stopAudioCapture]);
+
+  const handleVoiceSend = useCallback(
+    (durationMs: number) => {
+      shouldSendOnStopRef.current = true;
+      pendingDurationRef.current = durationMs;
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== "inactive") rec.stop();
+      else stopAudioCapture();
+    },
+    [stopAudioCapture],
+  );
+
+  useEffect(() => {
+    return () => {
+      shouldSendOnStopRef.current = false;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+      }
+      stopAudioCapture();
+    };
+  }, [stopAudioCapture]);
+
+  const handleSendText = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const content = draft.trim();
+    if (!content || sendTextMutation.isPending || !identity) return;
+    setDraft("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+    sendTextMutation.mutate(content);
+  };
+
+  const saveNickname = () => {
+    const cleaned = nameDraft.trim().slice(0, 32);
+    if (!cleaned || !identity) {
+      setEditingName(false);
+      return;
+    }
+    const next = { ...identity, senderName: cleaned };
+    setIdentity(next);
+    try {
+      localStorage.setItem(SENDER_NAME_KEY, cleaned);
+    } catch {
+      // Ignore storage errors
+    }
+    setEditingName(false);
+  };
+
+  const messages = useMemo(() => chatQuery.data?.items ?? [], [chatQuery.data]);
+
+  return (
+    <div className="mx-auto flex h-dvh w-full max-w-3xl flex-col px-3 py-3 sm:px-5 sm:py-4">
+      {/* Top header */}
+      <header className="filzo-panel flex shrink-0 items-center justify-between gap-2 rounded-[16px] px-3 py-2.5 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Link
+            href="/"
+            aria-label="Back to Filzo"
+            className="filzo-surface-interactive inline-flex size-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant"
+          >
+            <ArrowLeft className="size-4" />
+          </Link>
+
+          <div className="min-w-0">
+            <h1 className="flex items-center gap-2 truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">
+              <span>Global Chat</span>
+              <span
+                title="Live (auto-updates every 2s)"
+                className="size-2 shrink-0 rounded-full bg-emerald-500"
+              />
+            </h1>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {identity &&
+            (editingName ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  saveNickname();
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  autoFocus
+                  value={nameDraft}
+                  maxLength={32}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onBlur={saveNickname}
+                  aria-label="Your display name"
+                  className="h-8 w-28 rounded-full bg-surface-container px-3 text-[12px] font-medium text-foreground ring-1 ring-inset ring-primary/40 outline-none"
+                />
+                <button
+                  type="submit"
+                  aria-label="Save name"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground"
+                >
+                  <Check className="size-3.5" />
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setNameDraft(identity.senderName);
+                  setEditingName(true);
+                }}
+                title="Change your name"
+                className="filzo-surface-interactive inline-flex h-8 max-w-[130px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-on-surface-variant"
+              >
+                <span className="truncate">{identity.senderName}</span>
+                <Pencil className="size-3 shrink-0 text-muted-foreground" />
+              </button>
+            ))}
+
+          <ThemeToggler defaultTheme="dark" />
+        </div>
+      </header>
+
+      {/* Scrollable conversation panel */}
+      <div className="filzo-panel mt-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[16px]">
+        {chatQuery.isLoading ? (
+          <ChatLoadingSkeleton />
+        ) : messages.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
+            <p className="text-[14.5px] font-medium text-foreground">No messages yet</p>
+            <p className="text-[13px] text-on-surface-subtle">Say hi to start the chat.</p>
+          </div>
+        ) : (
+          <MessageScroller
+            followOutput
+            smooth
+            viewportClassName="px-3.5 py-4 sm:px-5"
+            contentClassName="min-h-full flex flex-col justify-end"
+          >
+            <MessageGroup spacing="compact">
+              {messages.map((msg, i) => {
+                const isMine = Boolean(identity && msg.senderId === identity.senderId);
+                const isDeleting = deletingIds.has(msg.id);
+                const prev = messages[i - 1];
+                const next = messages[i + 1];
+                const dayLabel = formatDayLabel(msg.createdAt);
+                const prevDayLabel = prev ? formatDayLabel(prev.createdAt) : null;
+                const showDayMarker = dayLabel !== prevDayLabel;
+                const sameAsPrev =
+                  !showDayMarker && prev && prev.senderId === msg.senderId;
+                const sameAsNext =
+                  next &&
+                  next.senderId === msg.senderId &&
+                  formatDayLabel(next.createdAt) === dayLabel;
+
+                return (
+                  <React.Fragment key={msg.id}>
+                    {showDayMarker && <MessageMarker>{dayLabel}</MessageMarker>}
+
+                    <Message
+                      from={isMine ? "user" : "assistant"}
+                      animateIn={freshIds.has(msg.id)}
+                      className={cn(
+                        !sameAsPrev && i > 0 && "mt-2.5",
+                        isDeleting && "pointer-events-none opacity-45 transition-opacity duration-150",
+                      )}
+                    >
+                      <MessageAvatar
+                        placeholder={Boolean(sameAsNext)}
+                        className={cn(
+                          isMine && "bg-primary/20 text-[#7c3aed] ring-primary/30 dark:text-[#e4cdff]",
+                        )}
+                      >
+                        {getInitials(isMine ? identity?.senderName ?? "You" : msg.senderName)}
+                      </MessageAvatar>
+
+                      <MessageContent>
+                        {!sameAsPrev && (
+                          <MessageHeader>
+                            <span className="font-medium text-on-surface-variant">
+                              {isMine ? "You" : msg.senderName}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono">{formatClock(msg.createdAt)}</span>
+                          </MessageHeader>
+                        )}
+
+                        <div
+                          className={cn(
+                            "flex w-full items-center gap-1.5",
+                            isMine ? "justify-end" : "justify-start",
+                          )}
+                        >
+                          {isMine && (
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => deleteMutation.mutate(msg.id)}
+                              aria-label={isDeleting ? "Deleting message" : "Delete message"}
+                              title={isDeleting ? "Deleting…" : "Delete"}
+                              className={cn(
+                                "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-opacity focus-visible:opacity-100",
+                                isDeleting
+                                  ? "cursor-not-allowed opacity-100"
+                                  : "cursor-pointer opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/message:opacity-100",
+                              )}
+                            >
+                              {isDeleting ? (
+                                <Loader2 className="size-3.5 animate-spin text-destructive" />
+                              ) : (
+                                <Trash2 className="size-3.5" />
+                              )}
+                            </button>
+                          )}
+
+                          <MessageBubble
+                            variant={isMine ? "solid" : "soft"}
+                            align={isMine ? "end" : "start"}
+                            animateIn={freshIds.has(msg.id)}
+                          >
+                            <MessageBubbleContent
+                              className={cn(
+                                msg.kind === "voice" && "px-2.5 py-2",
+                              )}
+                            >
+                              {msg.kind === "voice" && msg.audioUrl ? (
+                                <VoiceNotePlayer
+                                  src={msg.audioUrl}
+                                  seed={msg.id}
+                                  durationMs={msg.audioDurationMs}
+                                  inverted={isMine}
+                                />
+                              ) : (
+                                <span className="whitespace-pre-wrap">{msg.content}</span>
+                              )}
+                            </MessageBubbleContent>
+                          </MessageBubble>
+                        </div>
+                      </MessageContent>
+                    </Message>
+                  </React.Fragment>
+                );
+              })}
+            </MessageGroup>
+          </MessageScroller>
+        )}
+
+        {errorMsg && (
+          <p className="border-t border-border bg-destructive/10 px-4 py-1.5 text-[12px] text-destructive">
+            {errorMsg}
+          </p>
+        )}
+
+        {/* Composer bar with VoiceNote morphing cleanly across it when recording */}
+        <form
+          onSubmit={handleSendText}
+          className="relative flex items-end gap-2 border-t border-border p-2.5 sm:p-3"
+        >
+          {!isRecordingVoice && (
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                e.target.style.height = "auto";
+                e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendText();
+                }
+              }}
+              placeholder="Write a message…"
+              aria-label="Write a message"
+              className="max-h-[120px] min-h-10 flex-1 resize-none rounded-[20px] bg-surface-container px-4 py-2 text-[14.5px] leading-[1.45] text-foreground placeholder:text-on-surface-subtle ring-1 ring-inset ring-border outline-none focus:ring-primary/40"
+            />
+          )}
+
+          <VoiceNote
+            level={micLevel}
+            onRecordingChange={setIsRecordingVoice}
+            onRecordStart={handleRecordStart}
+            onDiscard={handleVoiceDiscard}
+            onSend={handleVoiceSend}
+            disabled={!identity || sendVoiceMutation.isPending}
+          />
+
+          {!isRecordingVoice && (
+            <button
+              type="submit"
+              disabled={!draft.trim() || sendTextMutation.isPending || !identity}
+              aria-label="Send message"
+              title="Send"
+              className="filzo-btn-primary grid size-10 shrink-0 cursor-pointer place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
+            >
+              <Send className="size-4" />
+            </button>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}

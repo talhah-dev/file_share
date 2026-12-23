@@ -49,7 +49,7 @@ export function FilzoHero() {
   const useParticles = Boolean(textSrc && !reducedMotion && !webglFailed);
 
   return (
-    <header className="relative flex w-full items-center justify-between pt-4 pb-5 pr-[120px] sm:flex-col sm:justify-center sm:pt-8 sm:pb-4 sm:pr-0">
+    <header className="relative flex w-full items-center justify-between pt-4 pb-5 pr-[164px] sm:flex-col sm:justify-center sm:pt-8 sm:pb-4 sm:pr-0">
       <div className="relative flex h-9 w-full items-center justify-start sm:h-[148px] sm:max-w-[680px] sm:justify-center">
         {/* Crisp left-aligned wordmark on mobile (matches px-4 / right-4 margins); desktop swaps to InteractiveParticles */}
         <h1

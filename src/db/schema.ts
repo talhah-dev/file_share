@@ -2,6 +2,7 @@ import {
   bigint,
   boolean,
   index,
+  integer,
   pgTable,
   text,
   timestamp,
@@ -53,7 +54,30 @@ export const sharedFiles = pgTable(
   ],
 );
 
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    senderId: text("sender_id").notNull(),
+    senderName: text("sender_name").notNull(),
+    kind: text("kind").notNull().default("text"),
+    content: text("content").notNull(),
+    audioUrl: text("audio_url"),
+    audioDurationMs: integer("audio_duration_ms"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("chat_messages_expires_at_idx").on(table.expiresAt),
+    index("chat_messages_created_at_idx").on(table.createdAt),
+  ],
+);
+
 export type SharedTextRow = typeof sharedTexts.$inferSelect;
 export type NewSharedTextRow = typeof sharedTexts.$inferInsert;
 export type SharedFileRow = typeof sharedFiles.$inferSelect;
 export type NewSharedFileRow = typeof sharedFiles.$inferInsert;
+export type ChatMessageRow = typeof chatMessages.$inferSelect;
+export type NewChatMessageRow = typeof chatMessages.$inferInsert;
