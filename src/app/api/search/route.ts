@@ -8,6 +8,7 @@ import {
   serializeTextRow,
   textVisibilityWhere,
 } from "@/lib/server/queries";
+import { hasRoomAccess } from "@/lib/server/chat-rooms";
 import { getClientIp, jsonError } from "@/lib/server/request";
 import { searchQuerySchema } from "@/lib/server/validators";
 
@@ -29,6 +30,9 @@ export async function GET(request: Request) {
     }
 
     const { q, type, scope, room, limit } = parsed.data;
+    if (room && !hasRoomAccess(request, room)) {
+      return jsonError("Enter room password to search this room", 403);
+    }
     const clientIp = getClientIp(request);
     const db = getDb();
     const pattern = `%${q}%`;

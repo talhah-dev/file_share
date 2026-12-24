@@ -54,7 +54,7 @@ export function FilzoApp() {
   const store = useFilzoStore();
   const { unreadCount, clearUnread } = useChatUnreadCount();
   const theme = useThemeMode();
-  const { showLoader, isOffline } = useNetworkLoader(store.isRefreshing, 350);
+  const { showLoader, isOffline } = useNetworkLoader(store.isRefreshing, 1500);
 
   const { isDraggingFiles } = useGlobalDropPaste({
     onFiles: (files) => {
@@ -338,7 +338,8 @@ export function FilzoApp() {
             onlySameIp={store.onlySameIp}
             onToggleSameIp={store.setOnlySameIp}
             roomCode={store.roomCode}
-            onChangeRoom={store.setRoomCode}
+            roomName={store.roomName}
+            onEnterRoom={(room) => store.setRoomCode(room ? room.id : null, room ? room.name : null)}
             onToast={store.showToast}
             unreadChatCount={unreadCount}
             onOpenChat={clearUnread}
@@ -350,7 +351,10 @@ export function FilzoApp() {
           {store.roomCode && (
             <div className="flex items-center justify-between gap-2 rounded-[12px] bg-primary/10 px-3.5 py-2 text-[12.5px] ring-1 ring-inset ring-primary/25">
               <span className="truncate font-medium text-foreground">
-                Isolated room <span className="font-mono text-primary">#{store.roomCode}</span>
+                Private room{" "}
+                <span className="font-semibold text-primary">
+                  {store.roomName || "Unlocked"}
+                </span>
               </span>
               <button
                 type="button"

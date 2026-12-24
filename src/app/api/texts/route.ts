@@ -2,6 +2,7 @@ import { connection, NextResponse } from "next/server";
 import { and, desc, ilike, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { sharedTexts } from "@/db/schema";
+import { hasRoomAccess } from "@/lib/server/chat-rooms";
 import { getClientIp, getExpiresAt, jsonError } from "@/lib/server/request";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { serializeTextRow, textVisibilityWhere } from "@/lib/server/queries";
@@ -29,6 +30,9 @@ export async function GET(request: Request) {
     }
 
     const { scope, room, q, limit, offset } = parsed.data;
+    if (room && !hasRoomAccess(request, room)) {
+      return jsonError("Enter room password to view items", 403);
+    }
     const clientIp = getClientIp(request);
     const db = getDb();
 
@@ -88,6 +92,10 @@ export async function POST(request: Request) {
       return jsonError("Invalid request body", 400, parsed.error.flatten());
     }
 
+    if (parsed.data.roomCode && !hasRoomAccess(request, parsed.data.roomCode)) {
+      return jsonError("Room access denied", 403);
+    }
+
     const db = getDb();
     const expiresAt = getExpiresAt();
 
@@ -124,6 +132,9 @@ export async function DELETE(request: Request) {
 
     const clientIp = getClientIp(request);
     const room = url.searchParams.get("room")?.trim().toLowerCase() || null;
+    if (room && !hasRoomAccess(request, room)) {
+      return jsonError("Room access denied", 403);
+    }
     const db = getDb();
     const whereClause = textVisibilityWhere(clientIp, scopeParsed.data, room);
 

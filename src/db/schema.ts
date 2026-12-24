@@ -69,6 +69,7 @@ export const chatRooms = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     name: text("name").notNull(),
+    kind: text("kind").notNull().default("chat"),
     passwordHash: text("password_hash").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -78,6 +79,7 @@ export const chatRooms = pgTable(
   (table) => [
     index("chat_rooms_expires_at_idx").on(table.expiresAt),
     index("chat_rooms_created_at_idx").on(table.createdAt),
+    index("chat_rooms_kind_idx").on(table.kind),
   ],
 );
 

@@ -54,6 +54,7 @@ function pickRandomPreset(current?: string): string {
 
 export interface PrivateRoomModalProps {
   mode: "create" | "join" | null;
+  kind?: "chat" | "share";
   onClose: () => void;
   onSwitchMode: (mode: "create" | "join") => void;
   onEnterRoom: (room: PrivateRoomSummary) => void;
@@ -61,6 +62,7 @@ export interface PrivateRoomModalProps {
 
 export function PrivateRoomModal({
   mode,
+  kind = "chat",
   onClose,
   onSwitchMode,
   onEnterRoom,
@@ -80,7 +82,7 @@ export function PrivateRoomModal({
     setLoadingRooms(true);
     setError(null);
     try {
-      const res = await fetch("/api/chat/rooms");
+      const res = await fetch(`/api/chat/rooms?kind=${kind}`);
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load rooms");
       setRooms(Array.isArray(data.rooms) ? data.rooms : []);
@@ -98,6 +100,10 @@ export function PrivateRoomModal({
       setError(null);
       setSelectedRoom(null);
       setJoinPassword("");
+      if (mode === "create") {
+        setName("");
+        setPassword("");
+      }
     }
   }
 
@@ -141,7 +147,7 @@ export function PrivateRoomModal({
       const res = await fetch("/api/chat/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: trimmedName, password: trimmedPw }),
+        body: JSON.stringify({ kind, name: trimmedName, password: trimmedPw }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to create room");
@@ -245,14 +251,27 @@ export function PrivateRoomModal({
             {/* Body */}
             <div className="p-4">
               {mode === "create" ? (
-                <form onSubmit={handleCreate} className="flex flex-col gap-3.5">
+                <form
+                  onSubmit={handleCreate}
+                  autoComplete="off"
+                  className="flex flex-col gap-3.5"
+                >
                   <div>
                     <label className="mb-1.5 block text-[12px] font-medium text-on-surface-subtle">
                       Room name
                     </label>
                     <div className="flex items-center gap-1.5 rounded-[11px] bg-surface-container px-3 ring-1 ring-inset ring-border focus-within:ring-primary/45">
                       <input
-                        autoFocus
+                        type="text"
+                        name="filzo_room_label"
+                        autoComplete="off"
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        spellCheck={false}
+                        readOnly
+                        onFocus={(e) => {
+                          e.currentTarget.readOnly = false;
+                        }}
                         value={name}
                         maxLength={40}
                         onChange={(e) => setName(e.target.value)}
@@ -279,6 +298,14 @@ export function PrivateRoomModal({
                       <KeyRound className="size-3.5 shrink-0 text-on-surface-subtle" />
                       <input
                         type={showPassword ? "text" : "password"}
+                        name="filzo_room_key"
+                        autoComplete="new-password"
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        readOnly
+                        onFocus={(e) => {
+                          e.currentTarget.readOnly = false;
+                        }}
                         value={password}
                         maxLength={64}
                         onChange={(e) => setPassword(e.target.value)}
@@ -333,7 +360,11 @@ export function PrivateRoomModal({
                   </div>
                 </form>
               ) : selectedRoom ? (
-                <form onSubmit={handleJoin} className="flex flex-col gap-3.5">
+                <form
+                  onSubmit={handleJoin}
+                  autoComplete="off"
+                  className="flex flex-col gap-3.5"
+                >
                   <p className="text-[13px] text-on-surface-subtle">
                     Enter the password to join{" "}
                     <span className="font-medium text-foreground">{selectedRoom.name}</span>.
@@ -344,6 +375,14 @@ export function PrivateRoomModal({
                     <input
                       autoFocus
                       type={showPassword ? "text" : "password"}
+                      name="filzo_join_key"
+                      autoComplete="new-password"
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      readOnly
+                      onFocus={(e) => {
+                        e.currentTarget.readOnly = false;
+                      }}
                       value={joinPassword}
                       maxLength={64}
                       onChange={(e) => setJoinPassword(e.target.value)}

@@ -13,7 +13,7 @@ export function normalizeRoomCode(raw?: string | null): string | null {
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
+    .slice(0, 40);
   return cleaned.length > 0 ? cleaned : null;
 }
 

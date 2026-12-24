@@ -8,6 +8,7 @@ import {
   deleteBlobUrls,
   uploadFileToBlob,
 } from "@/lib/server/blob";
+import { hasRoomAccess } from "@/lib/server/chat-rooms";
 import { fileVisibilityWhere, serializeFileRow } from "@/lib/server/queries";
 import { getClientIp, getExpiresAt, isUuid, jsonError } from "@/lib/server/request";
 import { checkRateLimit } from "@/lib/server/rate-limit";
@@ -37,6 +38,9 @@ export async function GET(request: Request) {
     }
 
     const { scope, room, category, q, limit, offset } = parsed.data;
+    if (room && !hasRoomAccess(request, room)) {
+      return jsonError("Enter room password to view files", 403);
+    }
     const clientIp = getClientIp(request);
     const db = getDb();
 
@@ -107,6 +111,9 @@ export async function POST(request: Request) {
       const sameIpRaw = formData.get("sameIpOnly");
       const sameIpOnly = sameIpRaw === "true" || sameIpRaw === "1";
       const roomCode = normalizeRoomCode(String(formData.get("roomCode") ?? ""));
+      if (roomCode && !hasRoomAccess(request, roomCode)) {
+        return jsonError("Room access denied", 403);
+      }
       const groupIdRaw = String(formData.get("groupId") ?? "").trim();
       const groupId = groupIdRaw && isUuid(groupIdRaw) ? groupIdRaw : null;
       const groupLabelRaw = String(formData.get("groupLabel") ?? "").trim();
@@ -151,6 +158,10 @@ export async function POST(request: Request) {
     const parsed = createFileMetadataSchema.safeParse(body);
     if (!parsed.success) {
       return jsonError("Invalid file metadata", 400, parsed.error.flatten());
+    }
+
+    if (parsed.data.roomCode && !hasRoomAccess(request, parsed.data.roomCode)) {
+      return jsonError("Room access denied", 403);
     }
 
     const extension = getFileExtension(parsed.data.name);
@@ -199,6 +210,9 @@ export async function DELETE(request: Request) {
 
     const clientIp = getClientIp(request);
     const room = normalizeRoomCode(url.searchParams.get("room"));
+    if (room && !hasRoomAccess(request, room)) {
+      return jsonError("Room access denied", 403);
+    }
     const db = getDb();
     const whereClause = fileVisibilityWhere(clientIp, scopeParsed.data, room);
 

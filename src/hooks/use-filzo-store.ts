@@ -44,7 +44,7 @@ function normalizeClientRoom(raw: string | null): string | null {
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
+    .slice(0, 40);
   return cleaned.length > 0 ? cleaned : null;
 }
 
@@ -55,6 +55,7 @@ export function useFilzoStore() {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [onlySameIp, setOnlySameIp] = useState(false);
   const [roomCode, setRoomCodeState] = useState<string | null>(null);
+  const [roomName, setRoomNameState] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [now, setNow] = useState<number | null>(null);
@@ -101,27 +102,38 @@ export function useFilzoStore() {
     [],
   );
 
-  const setRoomCode = useCallback((next: string | null) => {
+  const setRoomCode = useCallback((next: string | null, nextName?: string | null) => {
     const cleaned = normalizeClientRoom(next);
     setRoomCodeState(cleaned);
+    setRoomNameState(cleaned ? (nextName ?? null) : null);
     setSearchQuery("");
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
-      if (cleaned) url.searchParams.set("room", cleaned);
-      else url.searchParams.delete("room");
+      if (cleaned) {
+        url.searchParams.set("room", cleaned);
+        if (nextName) url.searchParams.set("roomName", nextName);
+        else url.searchParams.delete("roomName");
+      } else {
+        url.searchParams.delete("room");
+        url.searchParams.delete("roomName");
+      }
       window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     }
   }, []);
 
-  // Read initial ?room=, ?tab=, and ?shared=1 parameters on mount
+  // Read initial ?room=, ?roomName=, ?tab=, and ?shared=1 parameters on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const initialRoom = normalizeClientRoom(params.get("room"));
+    const initialRoomName = params.get("roomName");
     const initialTab = params.get("tab");
     const shared = params.get("shared");
 
     const initTimer = window.setTimeout(() => {
-      if (initialRoom) setRoomCodeState(initialRoom);
+      if (initialRoom) {
+        setRoomCodeState(initialRoom);
+        if (initialRoomName) setRoomNameState(initialRoomName);
+      }
       if (initialTab === "files") setActiveTab("files");
       else if (initialTab === "text") setActiveTab("text");
 
@@ -689,6 +701,7 @@ export function useFilzoStore() {
     onlySameIp,
     setOnlySameIp,
     roomCode,
+    roomName,
     setRoomCode,
     searchQuery,
     setSearchQuery,

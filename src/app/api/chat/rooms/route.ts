@@ -1,15 +1,23 @@
 import { connection, NextResponse } from "next/server";
-import { and, desc, gt, ilike, lte } from "drizzle-orm";
+import { and, desc, eq, gt, ilike, lte } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { chatRooms } from "@/db/schema";
 import { grantRoomAccessCookie, hashRoomPassword } from "@/lib/server/chat-rooms";
 import { checkRateLimit } from "@/lib/server/rate-limit";
-import { getChatExpiresAt, getClientIp, jsonError } from "@/lib/server/request";
+import {
+  getChatExpiresAt,
+  getClientIp,
+  getExpiresAt,
+  jsonError,
+} from "@/lib/server/request";
 
 let lastRoomPruneMs = 0;
 
+const roomKindSchema = z.enum(["chat", "share"]).default("chat");
+
 const createRoomSchema = z.object({
+  kind: roomKindSchema,
   name: z
     .string()
     .trim()
@@ -22,14 +30,18 @@ const createRoomSchema = z.object({
     .max(64, "Password must be 64 characters or less"),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   await connection();
 
   try {
+    const url = new URL(request.url);
+    const kindParsed = roomKindSchema.safeParse(url.searchParams.get("kind") ?? undefined);
+    const kind = kindParsed.success ? kindParsed.data : "chat";
+
     const db = getDb();
     const now = new Date();
 
-    // Auto-purge expired rooms at most once per minute (cascades their messages).
+    // Auto-purge expired rooms at most once per minute (cascades chat messages).
     if (now.getTime() - lastRoomPruneMs >= 60_000) {
       lastRoomPruneMs = now.getTime();
       await db.delete(chatRooms).where(lte(chatRooms.expiresAt, now));
@@ -39,11 +51,12 @@ export async function GET() {
       .select({
         id: chatRooms.id,
         name: chatRooms.name,
+        kind: chatRooms.kind,
         createdAt: chatRooms.createdAt,
         expiresAt: chatRooms.expiresAt,
       })
       .from(chatRooms)
-      .where(gt(chatRooms.expiresAt, now))
+      .where(and(eq(chatRooms.kind, kind), gt(chatRooms.expiresAt, now)))
       .orderBy(desc(chatRooms.createdAt))
       .limit(100);
 
@@ -52,6 +65,7 @@ export async function GET() {
       rooms: rows.map((r) => ({
         id: r.id,
         name: r.name,
+        kind: r.kind,
         createdAt: r.createdAt.getTime(),
         expiresAt: r.expiresAt.getTime(),
       })),
@@ -88,12 +102,19 @@ export async function POST(request: Request) {
 
     const db = getDb();
     const now = new Date();
+    const { kind, name, password } = parsed.data;
 
-    // Prevent duplicate active room names (case-insensitive)
+    // Prevent duplicate active room names within the same kind (case-insensitive)
     const [existing] = await db
       .select({ id: chatRooms.id })
       .from(chatRooms)
-      .where(and(gt(chatRooms.expiresAt, now), ilike(chatRooms.name, parsed.data.name)))
+      .where(
+        and(
+          eq(chatRooms.kind, kind),
+          gt(chatRooms.expiresAt, now),
+          ilike(chatRooms.name, name),
+        ),
+      )
       .limit(1);
 
     if (existing) {
@@ -103,19 +124,22 @@ export async function POST(request: Request) {
       );
     }
 
-    const expiresAt = getChatExpiresAt(now);
-    const passwordHash = hashRoomPassword(parsed.data.password);
+    // Chat rooms reset nightly at 12:00 AM UTC; file/text share rooms last 30 days.
+    const expiresAt = kind === "share" ? getExpiresAt(now.getTime()) : getChatExpiresAt(now);
+    const passwordHash = hashRoomPassword(password);
 
     const [created] = await db
       .insert(chatRooms)
       .values({
-        name: parsed.data.name,
+        name,
+        kind,
         passwordHash,
         expiresAt,
       })
       .returning({
         id: chatRooms.id,
         name: chatRooms.name,
+        kind: chatRooms.kind,
         createdAt: chatRooms.createdAt,
         expiresAt: chatRooms.expiresAt,
       });
@@ -126,6 +150,7 @@ export async function POST(request: Request) {
         room: {
           id: created.id,
           name: created.name,
+          kind: created.kind,
           createdAt: created.createdAt.getTime(),
           expiresAt: created.expiresAt.getTime(),
         },

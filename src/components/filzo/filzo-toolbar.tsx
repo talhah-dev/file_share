@@ -16,6 +16,7 @@ import {
   OverflowActions,
   type OverflowActionItem,
 } from "@/components/ui/overflow-actions";
+import type { PrivateRoomSummary } from "@/components/chat/private-room-modal";
 import { RoomCodeControl } from "@/components/filzo/room-code-control";
 import { cn } from "@/lib/utils";
 import type { FilzoTab } from "@/types/filzo";
@@ -28,7 +29,8 @@ export interface FilzoToolbarProps {
   onlySameIp: boolean;
   onToggleSameIp: (checked: boolean) => void;
   roomCode: string | null;
-  onChangeRoom: (code: string | null) => void;
+  roomName?: string | null;
+  onEnterRoom: (room: PrivateRoomSummary | null) => void;
   onToast: (message: string, tone?: "default" | "success" | "destructive") => void;
   unreadChatCount?: number;
   onOpenChat?: () => void;
@@ -50,7 +52,8 @@ export function FilzoToolbar({
   onlySameIp,
   onToggleSameIp,
   roomCode,
-  onChangeRoom,
+  roomName,
+  onEnterRoom,
   onToast,
   unreadChatCount = 0,
   onOpenChat,
@@ -124,13 +127,13 @@ export function FilzoToolbar({
         label: (
           <span
             className={cn(
-              roomCode && "font-mono text-[#7c3aed] dark:text-[#e4cdff]",
+              roomCode && "text-[#7c3aed] dark:text-[#e4cdff]",
             )}
           >
-            {roomCode ? `#${roomCode}` : "Room"}
+            {roomCode ? roomName || "Private" : "Room"}
           </span>
         ),
-        ariaLabel: roomCode ? `Room ${roomCode}` : "Custom room",
+        ariaLabel: roomCode ? `Room ${roomName || "Private"}` : "Private room",
         icon: <Hash className={cn("size-3.5", roomCode && "text-primary")} />,
         onClick: () => setRoomOpen((v) => !v),
       },
@@ -167,7 +170,7 @@ export function FilzoToolbar({
         },
       },
     ],
-    [roomCode, router, unreadChatCount, onOpenChat],
+    [roomCode, roomName, router, unreadChatCount, onOpenChat],
   );
 
   return (
@@ -200,7 +203,8 @@ export function FilzoToolbar({
         <div className="relative w-full">
           <RoomCodeControl
             roomCode={roomCode}
-            onChangeRoom={onChangeRoom}
+            roomName={roomName}
+            onEnterRoom={onEnterRoom}
             onToast={onToast}
             open={roomOpen}
             onOpenChange={setRoomOpen}

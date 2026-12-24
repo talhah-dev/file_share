@@ -29,16 +29,12 @@ export function FilzoPageLoader({ visible, isOffline = false }: FilzoPageLoaderP
           className="fixed inset-0 z-[100] flex flex-col items-center justify-center gap-4 bg-background/95 backdrop-blur-md"
         >
           <KineticTextLoader text="Loading" />
-          <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
-            {isOffline ? (
-              <>
-                <WifiOff className="size-3.5 text-secondary" />
-                Waiting for network…
-              </>
-            ) : (
-              "Slow connection…"
-            )}
-          </p>
+          {isOffline && (
+            <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+              <WifiOff className="size-3.5 text-secondary" />
+              Waiting for network…
+            </p>
+          )}
         </motion.div>
       )}
     </AnimatePresence>
