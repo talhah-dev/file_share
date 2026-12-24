@@ -1,6 +1,7 @@
 import {
   bigint,
   boolean,
+  doublePrecision,
   index,
   integer,
   pgTable,
@@ -64,6 +65,10 @@ export const chatMessages = pgTable(
     content: text("content").notNull(),
     audioUrl: text("audio_url"),
     audioDurationMs: integer("audio_duration_ms"),
+    scope: text("scope").notNull().default("global"),
+    senderIp: text("sender_ip").notNull().default(""),
+    latitude: doublePrecision("latitude"),
+    longitude: doublePrecision("longitude"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -72,6 +77,8 @@ export const chatMessages = pgTable(
   (table) => [
     index("chat_messages_expires_at_idx").on(table.expiresAt),
     index("chat_messages_created_at_idx").on(table.createdAt),
+    index("chat_messages_scope_created_idx").on(table.scope, table.createdAt),
+    index("chat_messages_sender_ip_idx").on(table.senderIp),
   ],
 );
 

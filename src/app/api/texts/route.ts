@@ -2,11 +2,8 @@ import { connection, NextResponse } from "next/server";
 import { and, desc, ilike, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { sharedTexts } from "@/db/schema";
-import {
-  getClientIp,
-  getExpiresAt,
-  jsonError,
-} from "@/lib/server/request";
+import { getClientIp, getExpiresAt, jsonError } from "@/lib/server/request";
+import { checkRateLimit } from "@/lib/server/rate-limit";
 import { serializeTextRow, textVisibilityWhere } from "@/lib/server/queries";
 import {
   createTextSchema,
@@ -68,6 +65,15 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const clientIp = getClientIp(request);
+    const limited = checkRateLimit({
+      bucket: "texts:post",
+      key: clientIp,
+      limit: 30,
+      windowMs: 60_000,
+    });
+    if (limited) return limited;
+
     let body: unknown;
     try {
       body = await request.json();
@@ -80,7 +86,6 @@ export async function POST(request: Request) {
       return jsonError("Invalid request body", 400, parsed.error.flatten());
     }
 
-    const clientIp = getClientIp(request);
     const db = getDb();
     const expiresAt = getExpiresAt();
 

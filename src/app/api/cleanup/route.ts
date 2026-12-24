@@ -1,14 +1,21 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { lte } from "drizzle-orm";
 import { getDb } from "@/db";
 import { chatMessages, sharedFiles, sharedTexts } from "@/db/schema";
 import { deleteBlobUrls } from "@/lib/server/blob";
 import { jsonError } from "@/lib/server/request";
 
-/**
- * Deletes all expired texts, files, and chat messages (plus their Vercel Blob objects).
- */
-export async function POST() {
+function isAuthorizedCron(request: Request): boolean {
+  const secret = process.env.CRON_SECRET?.trim();
+  // Fail closed in production if CRON_SECRET is missing; require exact Bearer token when set.
+  if (!secret) {
+    return process.env.NODE_ENV !== "production";
+  }
+  const authHeader = request.headers.get("authorization") ?? "";
+  return authHeader === `Bearer ${secret}`;
+}
+
+async function runCleanup() {
   try {
     const db = getDb();
     const now = new Date();
@@ -41,7 +48,7 @@ export async function POST() {
       try {
         await deleteBlobUrls(blobUrls);
       } catch (blobError) {
-        console.error("[POST /api/cleanup] Blob cleanup warning:", blobError);
+        console.error("[/api/cleanup] Blob cleanup warning:", blobError);
       }
     }
 
@@ -53,7 +60,26 @@ export async function POST() {
       cleanedAt: now.toISOString(),
     });
   } catch (error) {
-    console.error("[POST /api/cleanup]", error);
+    console.error("[/api/cleanup]", error);
     return jsonError("Cleanup failed", 500);
   }
+}
+
+/**
+ * Deletes all expired texts (30d), files (30d), and chat messages (daily 12:00 AM UTC),
+ * plus their Vercel Blob objects. Protected by `Authorization: Bearer $CRON_SECRET`.
+ */
+export async function GET(request: Request) {
+  await connection();
+  if (!isAuthorizedCron(request)) {
+    return jsonError("Unauthorized", 401);
+  }
+  return runCleanup();
+}
+
+export async function POST(request: Request) {
+  if (!isAuthorizedCron(request)) {
+    return jsonError("Unauthorized", 401);
+  }
+  return runCleanup();
 }

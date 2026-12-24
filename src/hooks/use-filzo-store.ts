@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { FileUploadItem } from "@/components/ui/file-upload-2";
 import {
-  useCleanupMutation,
   useClearFilesMutation,
   useClearTextsMutation,
   useCreateTextMutation,
@@ -69,8 +68,6 @@ export function useFilzoStore() {
   const patchFileMutation = usePatchFileMutation();
   const deleteFileMutation = useDeleteFileMutation();
   const clearFilesMutation = useClearFilesMutation();
-
-  const cleanupMutation = useCleanupMutation();
 
   const showToast = useCallback(
     (message: string, tone: FilzoToastState["tone"] = "default") => {
@@ -312,9 +309,6 @@ export function useFilzoStore() {
   const refresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      await cleanupMutation.mutateAsync().catch(() => {
-        // Keep refresh resilient even if cleanup fails.
-      });
       await Promise.all([
         queryClient.refetchQueries({ queryKey: filzoQueryKeys.texts() }),
         queryClient.refetchQueries({ queryKey: filzoQueryKeys.files() }),
@@ -326,7 +320,7 @@ export function useFilzoStore() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [cleanupMutation, queryClient, showToast]);
+  }, [queryClient, showToast]);
 
   const visibleTexts = useMemo<SharedTextItem[]>(() => {
     const raw = textsQuery.data?.items ?? [];

@@ -15,6 +15,13 @@
       "when": 1798029695835,
       "tag": "0001_simple_arachne",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798076199949,
+      "tag": "0002_jittery_ares",
+      "breakpoints": true
     }
   ]
 }

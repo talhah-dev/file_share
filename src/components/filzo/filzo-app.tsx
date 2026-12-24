@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Trash2 } from "lucide-react";
 import { FileUpload } from "@/components/ui/file-upload-2";
@@ -56,6 +56,62 @@ export function FilzoApp() {
   const [activeMenuItemId, setActiveMenuItemId] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
+  // Deep-link support for QR code & Share links: /#text-<uuid> or /#file-<uuid>
+  useEffect(() => {
+    const openFromHash = async () => {
+      const hash = window.location.hash.replace(/^#/, "");
+      if (!hash) return;
+      const match = hash.match(/^(text|file)-([0-9a-f-]{36})$/i);
+      if (!match) return;
+
+      const kind = match[1].toLowerCase() as "text" | "file";
+      const id = match[2];
+
+      store.setActiveTab(kind === "text" ? "text" : "files");
+
+      if (kind === "text") {
+        const cached = store.texts.find((t) => t.id === id);
+        if (cached) {
+          setPreviewTarget({ kind: "text", item: cached });
+          return;
+        }
+        try {
+          const res = await fetch(`/api/texts/${id}`);
+          const data = await res.json();
+          if (res.ok && data.ok && data.item) {
+            setPreviewTarget({ kind: "text", item: data.item });
+          } else {
+            store.showToast("Shared text not found or expired", "destructive");
+          }
+        } catch {
+          store.showToast("Could not open shared link", "destructive");
+        }
+      } else {
+        const cached = store.files.find((f) => f.id === id);
+        if (cached) {
+          setPreviewTarget({ kind: "file", item: cached });
+          return;
+        }
+        try {
+          const res = await fetch(`/api/files/${id}`);
+          const data = await res.json();
+          if (res.ok && data.ok && data.item) {
+            setPreviewTarget({ kind: "file", item: data.item });
+          } else {
+            store.showToast("Shared file not found or expired", "destructive");
+          }
+        } catch {
+          store.showToast("Could not open shared link", "destructive");
+        }
+      }
+    };
+
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    return () => window.removeEventListener("hashchange", openFromHash);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const searchOptions = useMemo<GooeySearchOption[]>(() => {
     if (store.activeTab === "text") {
       return store.texts.map((t) => ({
@@ -110,15 +166,16 @@ export function FilzoApp() {
     [store.files],
   );
 
-  // Keep preview modal synced when pinning/deleting from inside it
+  // Keep preview modal synced when pinning/deleting from inside it,
+  // while still supporting direct QR deep-links before the full list finishes loading.
   const resolvedPreview = useMemo<PreviewTarget | null>(() => {
     if (!previewTarget) return null;
     if (previewTarget.kind === "text") {
       const fresh = store.texts.find((t) => t.id === previewTarget.item.id);
-      return fresh ? { kind: "text", item: fresh } : null;
+      return fresh ? { kind: "text", item: fresh } : previewTarget;
     }
     const fresh = store.files.find((f) => f.id === previewTarget.item.id);
-    return fresh ? { kind: "file", item: fresh } : null;
+    return fresh ? { kind: "file", item: fresh } : previewTarget;
   }, [previewTarget, store.texts, store.files]);
 
   const activeCount = store.activeTab === "text" ? store.allTextsCount : store.allFilesCount;
@@ -327,7 +384,12 @@ export function FilzoApp() {
         target={resolvedPreview}
         imageFiles={imageFiles}
         now={store.now}
-        onClose={() => setPreviewTarget(null)}
+        onClose={() => {
+          setPreviewTarget(null);
+          if (window.location.hash.startsWith("#text-") || window.location.hash.startsWith("#file-")) {
+            window.history.replaceState(null, "", window.location.pathname + window.location.search);
+          }
+        }}
         onSelectFile={(file) => setPreviewTarget({ kind: "file", item: file })}
         onCopyText={handleCopyText}
         onCopyFileLink={handleCopyFileLink}

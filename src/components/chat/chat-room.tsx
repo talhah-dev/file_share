@@ -1,10 +1,19 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMotionValue } from "motion/react";
-import { ArrowLeft, Check, Loader2, Pencil, Send, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  Globe,
+  Loader2,
+  MapPin,
+  Pencil,
+  Send,
+  Shield,
+  Trash2,
+} from "lucide-react";
 import {
   Message,
   MessageAvatar,
@@ -17,14 +26,22 @@ import {
   MessageScroller,
 } from "@/components/agents/message";
 import { VoiceNote } from "@/components/agents/voice-note";
+import { RoomPicker } from "@/components/chat/room-picker";
 import { VoiceNotePlayer } from "@/components/chat/voice-note-player";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ThemeToggler } from "@/components/ui/theme-toggler";
+import {
+  DEFAULT_NEARBY_RADIUS,
+  formatDistance,
+  formatRadiusLabel,
+  NEARBY_RADII,
+  type ChatScope,
+  type GeoCoords,
+} from "@/lib/geo";
 import { cn } from "@/lib/utils";
 
 const SENDER_ID_KEY = "filzo.chat.senderId";
 const SENDER_NAME_KEY = "filzo.chat.senderName";
-const CHAT_QUERY_KEY = ["filzo", "chat", "messages"] as const;
 
 export interface ChatMessageItem {
   id: string;
@@ -34,14 +51,32 @@ export interface ChatMessageItem {
   content: string;
   audioUrl: string | null;
   audioDurationMs: number | null;
+  scope: ChatScope;
+  distanceM: number | null;
   createdAt: number;
   expiresAt: number;
 }
 
 interface ChatListResponse {
   ok: true;
+  scope: ChatScope;
   items: ChatMessageItem[];
   serverTime: number;
+}
+
+function getRoomMeta(scope: ChatScope, radius: number) {
+  if (scope === "same-ip") {
+    return { label: "Same IP", icon: Shield, empty: "No messages on this Wi-Fi yet." };
+  }
+  if (scope === "nearby") {
+    const r = formatRadiusLabel(radius);
+    return {
+      label: `Nearby · ${r}`,
+      icon: MapPin,
+      empty: `No messages within ${r} yet.`,
+    };
+  }
+  return { label: "Global", icon: Globe, empty: "No messages yet." };
 }
 
 function getOrCreateIdentity(): { senderId: string; senderName: string } {
@@ -67,7 +102,8 @@ function getOrCreateIdentity(): { senderId: string; senderName: string } {
   }
 
   if (!senderName) {
-    const suffix = senderId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase() || "001";
+    const suffix =
+      senderId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 4).toUpperCase() || "001";
     senderName = `Guest-${suffix}`;
     try {
       localStorage.setItem(SENDER_NAME_KEY, senderName);
@@ -104,10 +140,53 @@ function formatDayLabel(timestamp: number): string {
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-async function fetchChatMessages(): Promise<ChatListResponse> {
-  const res = await fetch("/api/chat?limit=150");
-  if (!res.ok) throw new Error("Failed to load messages");
-  return res.json() as Promise<ChatListResponse>;
+function requestCurrentCoords(): Promise<GeoCoords> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      reject(new Error("Location is not supported by this browser."));
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        resolve({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        });
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          reject(
+            new Error(
+              "Location permission denied. Allow location access or join Same IP / Global.",
+            ),
+          );
+        } else {
+          reject(
+            new Error("Could not determine your location. Please try again."),
+          );
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
+    );
+  });
+}
+
+async function fetchChatMessages(
+  scope: ChatScope,
+  radius: number,
+  coords: GeoCoords | null,
+): Promise<ChatListResponse> {
+  const sp = new URLSearchParams({ scope, limit: "150" });
+  if (scope === "nearby" && coords) {
+    sp.set("lat", String(coords.latitude));
+    sp.set("lng", String(coords.longitude));
+    sp.set("radius", String(radius));
+  }
+  const res = await fetch(`/api/chat?${sp.toString()}`);
+  const data = await res.json();
+  if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load messages");
+  return data as ChatListResponse;
 }
 
 function ChatLoadingSkeleton() {
@@ -131,7 +210,14 @@ function ChatLoadingSkeleton() {
 
 export function ChatRoom() {
   const queryClient = useQueryClient();
+
   const [identity, setIdentity] = useState<{ senderId: string; senderName: string } | null>(null);
+  const [activeRoom, setActiveRoom] = useState<ChatScope | null>(null);
+  const [radius, setRadius] = useState(DEFAULT_NEARBY_RADIUS);
+  const [coords, setCoords] = useState<GeoCoords | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [draft, setDraft] = useState("");
@@ -160,15 +246,62 @@ export function ChatRoom() {
     return () => window.clearTimeout(id);
   }, []);
 
-  // Poll every 2 seconds while /chat is open (Option 1 — Vercel-friendly near-realtime).
+  const chatQueryKey = useMemo(
+    () =>
+      [
+        "filzo",
+        "chat",
+        activeRoom ?? "none",
+        activeRoom === "nearby" ? radius : 0,
+      ] as const,
+    [activeRoom, radius],
+  );
+
+  const canQuery = Boolean(
+    activeRoom && (activeRoom !== "nearby" || coords !== null),
+  );
+
+  // Poll every 2 seconds while inside an active room (Option 1 — Vercel-friendly).
   const chatQuery = useQuery({
-    queryKey: CHAT_QUERY_KEY,
-    queryFn: fetchChatMessages,
+    queryKey: chatQueryKey,
+    queryFn: () => fetchChatMessages(activeRoom!, radius, coords),
+    enabled: canQuery,
     staleTime: 0,
     refetchInterval: 2000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
+
+  const handleSelectRoom = useCallback(
+    async (scope: ChatScope) => {
+      setErrorMsg(null);
+      setLocationError(null);
+
+      if (scope !== "nearby") {
+        setActiveRoom(scope);
+        return;
+      }
+
+      if (coords) {
+        setActiveRoom("nearby");
+        return;
+      }
+
+      setLocating(true);
+      try {
+        const nextCoords = await requestCurrentCoords();
+        setCoords(nextCoords);
+        setActiveRoom("nearby");
+      } catch (err) {
+        setLocationError(
+          err instanceof Error ? err.message : "Could not get location.",
+        );
+      } finally {
+        setLocating(false);
+      }
+    },
+    [coords],
+  );
 
   const markFresh = useCallback((id: string) => {
     setFreshIds((prev) => {
@@ -178,9 +311,28 @@ export function ChatRoom() {
     });
   }, []);
 
+  const appendMessageToCache = useCallback(
+    (created: ChatMessageItem) => {
+      markFresh(created.id);
+      queryClient.setQueryData<ChatListResponse>(chatQueryKey, (old) => {
+        if (!old) {
+          return {
+            ok: true,
+            scope: created.scope,
+            items: [created],
+            serverTime: created.createdAt,
+          };
+        }
+        if (old.items.some((m) => m.id === created.id)) return old;
+        return { ...old, items: [...old.items, created] };
+      });
+    },
+    [chatQueryKey, markFresh, queryClient],
+  );
+
   const sendTextMutation = useMutation({
     mutationFn: async (content: string) => {
-      if (!identity) throw new Error("Initializing identity…");
+      if (!identity || !activeRoom) throw new Error("Select a room first");
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -188,6 +340,10 @@ export function ChatRoom() {
           senderId: identity.senderId,
           senderName: identity.senderName,
           content,
+          scope: activeRoom,
+          ...(activeRoom === "nearby" && coords
+            ? { latitude: coords.latitude, longitude: coords.longitude }
+            : {}),
         }),
       });
       const data = await res.json();
@@ -196,12 +352,7 @@ export function ChatRoom() {
     },
     onSuccess: (created) => {
       setErrorMsg(null);
-      markFresh(created.id);
-      queryClient.setQueryData<ChatListResponse>(CHAT_QUERY_KEY, (old) => {
-        if (!old) return { ok: true, items: [created], serverTime: created.createdAt };
-        if (old.items.some((m) => m.id === created.id)) return old;
-        return { ...old, items: [...old.items, created] };
-      });
+      appendMessageToCache(created);
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : "Failed to send message");
@@ -210,7 +361,7 @@ export function ChatRoom() {
 
   const sendVoiceMutation = useMutation({
     mutationFn: async (input: { blob: Blob; durationMs: number }) => {
-      if (!identity) throw new Error("Initializing identity…");
+      if (!identity || !activeRoom) throw new Error("Select a room first");
       const ext = input.blob.type.includes("mp4")
         ? "m4a"
         : input.blob.type.includes("ogg")
@@ -223,21 +374,23 @@ export function ChatRoom() {
       formData.append("audio", file);
       formData.append("senderId", identity.senderId);
       formData.append("senderName", identity.senderName);
+      formData.append("scope", activeRoom);
       formData.append("durationMs", String(Math.round(input.durationMs)));
+      if (activeRoom === "nearby" && coords) {
+        formData.append("latitude", String(coords.latitude));
+        formData.append("longitude", String(coords.longitude));
+      }
 
       const res = await fetch("/api/chat", { method: "POST", body: formData });
       const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to send voice note");
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "Failed to send voice note");
+      }
       return data.item as ChatMessageItem;
     },
     onSuccess: (created) => {
       setErrorMsg(null);
-      markFresh(created.id);
-      queryClient.setQueryData<ChatListResponse>(CHAT_QUERY_KEY, (old) => {
-        if (!old) return { ok: true, items: [created], serverTime: created.createdAt };
-        if (old.items.some((m) => m.id === created.id)) return old;
-        return { ...old, items: [...old.items, created] };
-      });
+      appendMessageToCache(created);
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : "Failed to upload voice note");
@@ -262,7 +415,7 @@ export function ChatRoom() {
       });
     },
     onSuccess: (deletedId) => {
-      queryClient.setQueryData<ChatListResponse>(CHAT_QUERY_KEY, (old) => {
+      queryClient.setQueryData<ChatListResponse>(chatQueryKey, (old) => {
         if (!old) return old;
         return { ...old, items: old.items.filter((m) => m.id !== deletedId) };
       });
@@ -330,8 +483,9 @@ export function ChatRoom() {
 
       recorder.start();
 
-      // Live mic level meter for VoiceNote waveform
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         const ctx = new AudioCtx();
         audioCtxRef.current = ctx;
@@ -391,7 +545,7 @@ export function ChatRoom() {
   const handleSendText = (e?: React.FormEvent) => {
     e?.preventDefault();
     const content = draft.trim();
-    if (!content || sendTextMutation.isPending || !identity) return;
+    if (!content || sendTextMutation.isPending || !identity || !activeRoom) return;
     setDraft("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
     sendTextMutation.mutate(content);
@@ -415,74 +569,124 @@ export function ChatRoom() {
 
   const messages = useMemo(() => chatQuery.data?.items ?? [], [chatQuery.data]);
 
+  // Show the 3-mode room picker when first entering /chat
+  if (!activeRoom) {
+    return (
+      <RoomPicker
+        selectedRadius={radius}
+        onRadiusChange={setRadius}
+        locating={locating}
+        locationError={locationError}
+        onSelectRoom={handleSelectRoom}
+      />
+    );
+  }
+
+  const roomMeta = getRoomMeta(activeRoom, radius);
+  const RoomIcon = roomMeta.icon;
+
   return (
     <div className="mx-auto flex h-dvh w-full max-w-3xl flex-col px-3 py-3 sm:px-5 sm:py-4">
       {/* Top header */}
-      <header className="filzo-panel flex shrink-0 items-center justify-between gap-2 rounded-[16px] px-3 py-2.5 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <Link
-            href="/"
-            aria-label="Back to Filzo"
-            className="filzo-surface-interactive inline-flex size-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant"
-          >
-            <ArrowLeft className="size-4" />
-          </Link>
+      <header className="filzo-panel flex shrink-0 flex-col gap-2 rounded-[16px] px-3 py-2.5 sm:px-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveRoom(null)}
+              aria-label="Change chat room"
+              title="Change room"
+              className="filzo-surface-interactive inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant"
+            >
+              <ArrowLeft className="size-4" />
+            </button>
 
-          <div className="min-w-0">
-            <h1 className="flex items-center gap-2 truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">
-              <span>Global Chat</span>
+            <button
+              type="button"
+              onClick={() => setActiveRoom(null)}
+              title="Switch room"
+              className="flex min-w-0 cursor-pointer items-center gap-2 text-left"
+            >
+              <RoomIcon className="size-4 shrink-0 text-primary" />
+              <span className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">
+                {roomMeta.label}
+              </span>
               <span
                 title="Live (auto-updates every 2s)"
                 className="size-2 shrink-0 rounded-full bg-emerald-500"
               />
-            </h1>
+            </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {identity &&
+              (editingName ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveNickname();
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    autoFocus
+                    value={nameDraft}
+                    maxLength={32}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    onBlur={saveNickname}
+                    aria-label="Your display name"
+                    className="h-8 w-28 rounded-full bg-surface-container px-3 text-[12px] font-medium text-foreground ring-1 ring-inset ring-primary/40 outline-none"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Save name"
+                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground"
+                  >
+                    <Check className="size-3.5" />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNameDraft(identity.senderName);
+                    setEditingName(true);
+                  }}
+                  title="Change your name"
+                  className="filzo-surface-interactive inline-flex h-8 max-w-[130px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-on-surface-variant"
+                >
+                  <span className="truncate">{identity.senderName}</span>
+                  <Pencil className="size-3 shrink-0 text-muted-foreground" />
+                </button>
+              ))}
+
+            <ThemeToggler defaultTheme="dark" />
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {identity &&
-            (editingName ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  saveNickname();
-                }}
-                className="flex items-center gap-1"
-              >
-                <input
-                  autoFocus
-                  value={nameDraft}
-                  maxLength={32}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  onBlur={saveNickname}
-                  aria-label="Your display name"
-                  className="h-8 w-28 rounded-full bg-surface-container px-3 text-[12px] font-medium text-foreground ring-1 ring-inset ring-primary/40 outline-none"
-                />
-                <button
-                  type="submit"
-                  aria-label="Save name"
-                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground"
-                >
-                  <Check className="size-3.5" />
-                </button>
-              </form>
-            ) : (
+        {/* Inline radius selector when inside Nearby room */}
+        {activeRoom === "nearby" && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
+            <span className="mr-1 text-[11px] font-medium text-on-surface-subtle">
+              Range:
+            </span>
+            {NEARBY_RADII.map((r) => (
               <button
+                key={r.value}
                 type="button"
-                onClick={() => {
-                  setNameDraft(identity.senderName);
-                  setEditingName(true);
-                }}
-                title="Change your name"
-                className="filzo-surface-interactive inline-flex h-8 max-w-[130px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-on-surface-variant"
+                onClick={() => setRadius(r.value)}
+                className={cn(
+                  "h-6 cursor-pointer rounded-full px-2 font-mono text-[10.5px] font-medium transition-colors",
+                  radius === r.value
+                    ? "bg-primary/18 text-[#7c3aed] ring-1 ring-inset ring-primary/35 dark:text-[#e4cdff]"
+                    : "bg-surface-container text-muted-foreground hover:text-foreground",
+                )}
               >
-                <span className="truncate">{identity.senderName}</span>
-                <Pencil className="size-3 shrink-0 text-muted-foreground" />
+                {r.label}
               </button>
             ))}
-
-          <ThemeToggler defaultTheme="dark" />
-        </div>
+          </div>
+        )}
       </header>
 
       {/* Scrollable conversation panel */}
@@ -491,7 +695,7 @@ export function ChatRoom() {
           <ChatLoadingSkeleton />
         ) : messages.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-            <p className="text-[14.5px] font-medium text-foreground">No messages yet</p>
+            <p className="text-[14.5px] font-medium text-foreground">{roomMeta.empty}</p>
             <p className="text-[13px] text-on-surface-subtle">Say hi to start the chat.</p>
           </div>
         ) : (
@@ -532,7 +736,8 @@ export function ChatRoom() {
                       <MessageAvatar
                         placeholder={Boolean(sameAsNext)}
                         className={cn(
-                          isMine && "bg-primary/20 text-[#7c3aed] ring-primary/30 dark:text-[#e4cdff]",
+                          isMine &&
+                            "bg-primary/20 text-[#7c3aed] ring-primary/30 dark:text-[#e4cdff]",
                         )}
                       >
                         {getInitials(isMine ? identity?.senderName ?? "You" : msg.senderName)}
@@ -544,6 +749,14 @@ export function ChatRoom() {
                             <span className="font-medium text-on-surface-variant">
                               {isMine ? "You" : msg.senderName}
                             </span>
+                            {!isMine && activeRoom === "nearby" && msg.distanceM !== null && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono text-[10.5px]">
+                                  {formatDistance(msg.distanceM)}
+                                </span>
+                              </>
+                            )}
                             <span aria-hidden="true">·</span>
                             <span className="font-mono">{formatClock(msg.createdAt)}</span>
                           </MessageHeader>
@@ -583,9 +796,7 @@ export function ChatRoom() {
                             animateIn={freshIds.has(msg.id)}
                           >
                             <MessageBubbleContent
-                              className={cn(
-                                msg.kind === "voice" && "px-2.5 py-2",
-                              )}
+                              className={cn(msg.kind === "voice" && "px-2.5 py-2")}
                             >
                               {msg.kind === "voice" && msg.audioUrl ? (
                                 <VoiceNotePlayer

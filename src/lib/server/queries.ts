@@ -60,6 +60,8 @@ export function serializeTextRow(row: SharedTextRow) {
 }
 
 export function serializeFileRow(row: SharedFileRow) {
+  const isPrivate = row.sameIpOnly;
+  const downloadUrl = `/api/files/${row.id}/download`;
   return {
     id: row.id,
     name: row.name,
@@ -67,9 +69,14 @@ export function serializeFileRow(row: SharedFileRow) {
     mimeType: row.mimeType,
     extension: row.extension,
     category: row.category,
-    storageKey: row.storageKey,
-    downloadUrl: `/api/files/${row.id}/download`,
-    previewUrl: row.category === "image" ? row.storageKey : undefined,
+    // Never expose the raw Vercel Blob URL for Same-IP files; always proxy via IP-checked route.
+    downloadUrl,
+    previewUrl:
+      row.category === "image"
+        ? isPrivate
+          ? `${downloadUrl}?inline=1`
+          : row.storageKey
+        : undefined,
     pinned: row.pinned,
     sameIpOnly: row.sameIpOnly,
     senderIp: row.senderIp,

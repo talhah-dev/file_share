@@ -1,18 +1,36 @@
 import { connection, NextResponse } from "next/server";
-import { and, asc, gt } from "drizzle-orm";
+import { and, asc, between, eq, gt, isNotNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { chatMessages, type ChatMessageRow } from "@/db/schema";
-import { BlobConfigError, uploadFileToBlob } from "@/lib/server/blob";
-import { getExpiresAt, jsonError } from "@/lib/server/request";
+import {
+  DEFAULT_NEARBY_RADIUS,
+  getBoundingBox,
+  haversineDistanceMeters,
+  isValidCoords,
+  MAX_NEARBY_RADIUS,
+  MIN_NEARBY_RADIUS,
+  roundCoord,
+  type ChatScope,
+} from "@/lib/geo";
+import { BlobConfigError, deleteBlobUrls, uploadFileToBlob } from "@/lib/server/blob";
+import { checkRateLimit } from "@/lib/server/rate-limit";
+import { getChatExpiresAt, getClientIp, jsonError } from "@/lib/server/request";
+
+let lastChatPruneMs = 0;
+
+const chatScopeSchema = z.enum(["global", "same-ip", "nearby"]).default("global");
 
 const createChatTextSchema = z.object({
   senderId: z.string().trim().min(4).max(80),
   senderName: z.string().trim().min(1).max(32),
   content: z.string().trim().min(1, "Message cannot be empty").max(4000),
+  scope: chatScopeSchema,
+  latitude: z.number().finite().min(-90).max(90).optional(),
+  longitude: z.number().finite().min(-180).max(180).optional(),
 });
 
-function serializeChatRow(row: ChatMessageRow) {
+function serializeChatRow(row: ChatMessageRow, distanceM?: number | null) {
   return {
     id: row.id,
     senderId: row.senderId,
@@ -21,6 +39,8 @@ function serializeChatRow(row: ChatMessageRow) {
     content: row.content,
     audioUrl: row.audioUrl,
     audioDurationMs: row.audioDurationMs,
+    scope: (row.scope as ChatScope) || "global",
+    distanceM: distanceM !== undefined ? distanceM : null,
     createdAt: row.createdAt.getTime(),
     expiresAt: row.expiresAt.getTime(),
   };
@@ -31,6 +51,12 @@ export async function GET(request: Request) {
 
   try {
     const url = new URL(request.url);
+    const scopeParsed = chatScopeSchema.safeParse(url.searchParams.get("scope") ?? undefined);
+    if (!scopeParsed.success) {
+      return jsonError("Invalid scope", 400);
+    }
+    const scope = scopeParsed.data;
+
     const afterParam = url.searchParams.get("after");
     const limitParam = Number(url.searchParams.get("limit") ?? 150);
     const limit = Number.isFinite(limitParam)
@@ -38,7 +64,8 @@ export async function GET(request: Request) {
       : 150;
 
     const now = new Date();
-    const conditions = [gt(chatMessages.expiresAt, now)];
+    const clientIp = getClientIp(request);
+    const conditions = [gt(chatMessages.expiresAt, now), eq(chatMessages.scope, scope)];
 
     if (afterParam) {
       const afterMs = Number(afterParam);
@@ -47,7 +74,73 @@ export async function GET(request: Request) {
       }
     }
 
+    if (scope === "same-ip") {
+      conditions.push(eq(chatMessages.senderIp, clientIp));
+    }
+
+    let viewerLat = 0;
+    let viewerLng = 0;
+    let radiusMeters = DEFAULT_NEARBY_RADIUS;
+
+    if (scope === "nearby") {
+      const latRaw = url.searchParams.get("lat");
+      const lngRaw = url.searchParams.get("lng");
+      const radiusRaw = url.searchParams.get("radius");
+      if (latRaw === null || lngRaw === null) {
+        return jsonError("Location (lat, lng) is required for nearby chat", 400);
+      }
+      viewerLat = Number(latRaw);
+      viewerLng = Number(lngRaw);
+      if (!isValidCoords(viewerLat, viewerLng)) {
+        return jsonError("Invalid coordinates", 400);
+      }
+
+      if (radiusRaw !== null) {
+        const parsedRadius = Number(radiusRaw);
+        if (
+          !Number.isFinite(parsedRadius) ||
+          parsedRadius < MIN_NEARBY_RADIUS ||
+          parsedRadius > MAX_NEARBY_RADIUS
+        ) {
+          return jsonError(
+            `Radius must be between ${MIN_NEARBY_RADIUS}m and ${MAX_NEARBY_RADIUS}m`,
+            400,
+          );
+        }
+        radiusMeters = Math.round(parsedRadius);
+      }
+
+      const box = getBoundingBox(viewerLat, viewerLng, radiusMeters);
+      conditions.push(
+        isNotNull(chatMessages.latitude),
+        isNotNull(chatMessages.longitude),
+        between(chatMessages.latitude, box.minLat, box.maxLat),
+        between(chatMessages.longitude, box.minLng, box.maxLng),
+      );
+    }
+
     const db = getDb();
+
+    // Auto-purge expired chat rows (and voice note blobs) at most once per minute
+    // so 2s polling stays fast. Only touches `chat_messages`.
+    if (now.getTime() - lastChatPruneMs >= 60_000) {
+      lastChatPruneMs = now.getTime();
+      const expiredChats = await db
+        .delete(chatMessages)
+        .where(lte(chatMessages.expiresAt, now))
+        .returning({ audioUrl: chatMessages.audioUrl });
+      if (expiredChats.length > 0) {
+        const audioUrls = expiredChats
+          .map((row) => row.audioUrl)
+          .filter((u): u is string => Boolean(u && u.startsWith("https://")));
+        if (audioUrls.length > 0) {
+          deleteBlobUrls(audioUrls).catch((err) => {
+            console.error("[GET /api/chat] Expired audio cleanup warning:", err);
+          });
+        }
+      }
+    }
+
     const rows = await db
       .select()
       .from(chatMessages)
@@ -55,9 +148,26 @@ export async function GET(request: Request) {
       .orderBy(asc(chatMessages.createdAt))
       .limit(limit);
 
+    // For nearby room, perform exact Haversine filtering and strip raw lat/lng for privacy.
+    const items =
+      scope === "nearby"
+        ? rows.flatMap((row) => {
+            if (row.latitude === null || row.longitude === null) return [];
+            const dist = haversineDistanceMeters(
+              viewerLat,
+              viewerLng,
+              row.latitude,
+              row.longitude,
+            );
+            if (dist > radiusMeters) return [];
+            return [serializeChatRow(row, Math.round(dist))];
+          })
+        : rows.map((row) => serializeChatRow(row));
+
     return NextResponse.json({
       ok: true,
-      items: rows.map(serializeChatRow),
+      scope,
+      items,
       serverTime: now.getTime(),
     });
   } catch (error) {
@@ -70,19 +180,45 @@ export async function POST(request: Request) {
   try {
     const contentType = request.headers.get("content-type") ?? "";
     const db = getDb();
-    const expiresAt = getExpiresAt();
+    const clientIp = getClientIp(request);
+    const limited = checkRateLimit({
+      bucket: "chat:post",
+      key: clientIp,
+      limit: 40,
+      windowMs: 60_000,
+    });
+    if (limited) return limited;
+
+    const expiresAt = getChatExpiresAt();
 
     // 1. Voice note upload via multipart/form-data -> Vercel Blob
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
       const audio = formData.get("audio");
       const senderId = String(formData.get("senderId") ?? "").trim();
-      const senderName = String(formData.get("senderName") ?? "Guest").trim().slice(0, 32) || "Guest";
+      const senderName =
+        String(formData.get("senderName") ?? "Guest").trim().slice(0, 32) || "Guest";
+      const scopeParsed = chatScopeSchema.safeParse(formData.get("scope") ?? "global");
+      if (!scopeParsed.success) return jsonError("Invalid scope", 400);
+      const scope = scopeParsed.data;
+
       const durationMsRaw = Number(formData.get("durationMs") ?? 0);
       const audioDurationMs =
         Number.isFinite(durationMsRaw) && durationMsRaw > 0
           ? Math.round(durationMsRaw)
           : null;
+
+      let latitude: number | null = null;
+      let longitude: number | null = null;
+      if (scope === "nearby") {
+        const lat = Number(formData.get("latitude"));
+        const lng = Number(formData.get("longitude"));
+        if (!isValidCoords(lat, lng)) {
+          return jsonError("Valid location is required for nearby voice notes", 400);
+        }
+        latitude = roundCoord(lat);
+        longitude = roundCoord(lng);
+      }
 
       if (senderId.length < 4 || senderId.length > 80) {
         return jsonError("Invalid senderId", 400);
@@ -102,12 +238,16 @@ export async function POST(request: Request) {
           content: "Voice note",
           audioUrl: uploaded.url,
           audioDurationMs,
+          scope,
+          senderIp: clientIp,
+          latitude,
+          longitude,
           expiresAt,
         })
         .returning();
 
       return NextResponse.json(
-        { ok: true, item: serializeChatRow(created) },
+        { ok: true, item: serializeChatRow(created, scope === "nearby" ? 0 : null) },
         { status: 201 },
       );
     }
@@ -125,6 +265,22 @@ export async function POST(request: Request) {
       return jsonError("Invalid message", 400, parsed.error.flatten());
     }
 
+    const { scope } = parsed.data;
+    let latitude: number | null = null;
+    let longitude: number | null = null;
+
+    if (scope === "nearby") {
+      if (
+        parsed.data.latitude === undefined ||
+        parsed.data.longitude === undefined ||
+        !isValidCoords(parsed.data.latitude, parsed.data.longitude)
+      ) {
+        return jsonError("Valid location is required for nearby chat", 400);
+      }
+      latitude = roundCoord(parsed.data.latitude);
+      longitude = roundCoord(parsed.data.longitude);
+    }
+
     const [created] = await db
       .insert(chatMessages)
       .values({
@@ -132,12 +288,16 @@ export async function POST(request: Request) {
         senderName: parsed.data.senderName,
         kind: "text",
         content: parsed.data.content,
+        scope,
+        senderIp: clientIp,
+        latitude,
+        longitude,
         expiresAt,
       })
       .returning();
 
     return NextResponse.json(
-      { ok: true, item: serializeChatRow(created) },
+      { ok: true, item: serializeChatRow(created, scope === "nearby" ? 0 : null) },
       { status: 201 },
     );
   } catch (error) {

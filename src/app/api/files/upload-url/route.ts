@@ -4,7 +4,8 @@ import {
   BlobConfigError,
   createClientBlobUploadResponse,
 } from "@/lib/server/blob";
-import { jsonError } from "@/lib/server/request";
+import { getClientIp, jsonError } from "@/lib/server/request";
+import { checkRateLimit } from "@/lib/server/rate-limit";
 
 /**
  * Generates short-lived client upload tokens for direct browser -> Vercel Blob uploads.
@@ -12,6 +13,14 @@ import { jsonError } from "@/lib/server/request";
  */
 export async function POST(request: Request) {
   try {
+    const limited = checkRateLimit({
+      bucket: "files:upload-url",
+      key: getClientIp(request),
+      limit: 20,
+      windowMs: 60_000,
+    });
+    if (limited) return limited;
+
     let body: HandleUploadBody;
     try {
       body = (await request.json()) as HandleUploadBody;

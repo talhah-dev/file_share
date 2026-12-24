@@ -9,11 +9,8 @@ import {
   uploadFileToBlob,
 } from "@/lib/server/blob";
 import { fileVisibilityWhere, serializeFileRow } from "@/lib/server/queries";
-import {
-  getClientIp,
-  getExpiresAt,
-  jsonError,
-} from "@/lib/server/request";
+import { getClientIp, getExpiresAt, jsonError } from "@/lib/server/request";
+import { checkRateLimit } from "@/lib/server/rate-limit";
 import {
   createFileMetadataSchema,
   listFilesQuerySchema,
@@ -84,6 +81,14 @@ export async function POST(request: Request) {
   try {
     const contentType = request.headers.get("content-type") ?? "";
     const clientIp = getClientIp(request);
+    const limited = checkRateLimit({
+      bucket: "files:post",
+      key: clientIp,
+      limit: 20,
+      windowMs: 60_000,
+    });
+    if (limited) return limited;
+
     const db = getDb();
     const expiresAt = getExpiresAt();
 

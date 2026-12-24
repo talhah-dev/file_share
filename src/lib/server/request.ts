@@ -33,6 +33,24 @@ export function getExpiresAt(from = Date.now()): Date {
   return new Date(from + ONE_MONTH_MS);
 }
 
+/**
+ * Chat messages expire at the next midnight (12:00 AM UTC) so the chat rooms
+ * reset automatically every new day while texts and files stay for 30 days.
+ */
+export function getChatExpiresAt(from = new Date()): Date {
+  return new Date(
+    Date.UTC(
+      from.getUTCFullYear(),
+      from.getUTCMonth(),
+      from.getUTCDate() + 1,
+      0,
+      0,
+      0,
+      0,
+    ),
+  );
+}
+
 export function jsonError(message: string, status: number, details?: unknown) {
   return NextResponse.json(
     details !== undefined ? { ok: false, error: message, details } : { ok: false, error: message },
