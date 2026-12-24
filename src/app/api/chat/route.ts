@@ -14,19 +14,21 @@ import {
   type ChatScope,
 } from "@/lib/geo";
 import { BlobConfigError, deleteBlobUrls, uploadFileToBlob } from "@/lib/server/blob";
+import { hasRoomAccess } from "@/lib/server/chat-rooms";
 import { getActiveTypers, setTypingStatus } from "@/lib/server/chat-typing";
 import { checkRateLimit } from "@/lib/server/rate-limit";
-import { getChatExpiresAt, getClientIp, jsonError } from "@/lib/server/request";
+import { getChatExpiresAt, getClientIp, isUuid, jsonError } from "@/lib/server/request";
 
 let lastChatPruneMs = 0;
 
-const chatScopeSchema = z.enum(["global", "same-ip", "nearby"]).default("global");
+const chatScopeSchema = z.enum(["global", "same-ip", "nearby", "private"]).default("global");
 
 const createChatTextSchema = z.object({
   senderId: z.string().trim().min(4).max(80),
   senderName: z.string().trim().min(1).max(32),
   content: z.string().trim().min(1, "Message cannot be empty").max(4000),
   scope: chatScopeSchema,
+  roomId: z.string().uuid().optional().nullable(),
   latitude: z.number().finite().min(-90).max(90).optional(),
   longitude: z.number().finite().min(-180).max(180).optional(),
   replyToId: z.string().uuid().optional().nullable(),
@@ -79,6 +81,17 @@ export async function GET(request: Request) {
       if (Number.isFinite(afterMs) && afterMs > 0) {
         conditions.push(gt(chatMessages.createdAt, new Date(afterMs)));
       }
+    }
+
+    const roomIdParam = url.searchParams.get("roomId");
+    if (scope === "private") {
+      if (!roomIdParam || !isUuid(roomIdParam)) {
+        return jsonError("Valid roomId is required for private room", 400);
+      }
+      if (!hasRoomAccess(request, roomIdParam)) {
+        return jsonError("Enter room password to view messages", 403);
+      }
+      conditions.push(eq(chatMessages.roomId, roomIdParam));
     }
 
     if (scope === "same-ip") {
@@ -174,6 +187,7 @@ export async function GET(request: Request) {
     const typing = getActiveTypers({
       scope,
       clientIp,
+      roomId: scope === "private" ? roomIdParam : null,
       excludeSenderId: url.searchParams.get("senderId"),
     });
 
@@ -215,6 +229,16 @@ export async function POST(request: Request) {
       const scopeParsed = chatScopeSchema.safeParse(formData.get("scope") ?? "global");
       if (!scopeParsed.success) return jsonError("Invalid scope", 400);
       const scope = scopeParsed.data;
+      const roomIdRaw = String(formData.get("roomId") ?? "").trim() || null;
+
+      if (scope === "private") {
+        if (!roomIdRaw || !isUuid(roomIdRaw)) {
+          return jsonError("Valid roomId is required", 400);
+        }
+        if (!hasRoomAccess(request, roomIdRaw)) {
+          return jsonError("Room access denied", 403);
+        }
+      }
 
       const durationMsRaw = Number(formData.get("durationMs") ?? 0);
       const audioDurationMs =
@@ -253,6 +277,7 @@ export async function POST(request: Request) {
           audioUrl: uploaded.url,
           audioDurationMs,
           scope,
+          roomId: scope === "private" ? roomIdRaw : null,
           senderIp: clientIp,
           latitude,
           longitude,
@@ -280,6 +305,17 @@ export async function POST(request: Request) {
     }
 
     const { scope } = parsed.data;
+    const roomId = scope === "private" ? parsed.data.roomId ?? null : null;
+
+    if (scope === "private") {
+      if (!roomId || !isUuid(roomId)) {
+        return jsonError("Valid roomId is required", 400);
+      }
+      if (!hasRoomAccess(request, roomId)) {
+        return jsonError("Room access denied", 403);
+      }
+    }
+
     let latitude: number | null = null;
     let longitude: number | null = null;
 
@@ -303,6 +339,7 @@ export async function POST(request: Request) {
         kind: "text",
         content: parsed.data.content,
         scope,
+        roomId,
         senderIp: clientIp,
         latitude,
         longitude,
@@ -317,6 +354,7 @@ export async function POST(request: Request) {
     setTypingStatus({
       scope,
       clientIp,
+      roomId,
       senderId: parsed.data.senderId,
       senderName: parsed.data.senderName,
       isTyping: false,

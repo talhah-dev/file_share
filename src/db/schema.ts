@@ -59,6 +59,23 @@ export const sharedFiles = pgTable(
   ],
 );
 
+export const chatRooms = pgTable(
+  "chat_rooms",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("chat_rooms_expires_at_idx").on(table.expiresAt),
+    index("chat_rooms_created_at_idx").on(table.createdAt),
+  ],
+);
+
 export const chatMessages = pgTable(
   "chat_messages",
   {
@@ -70,6 +87,9 @@ export const chatMessages = pgTable(
     audioUrl: text("audio_url"),
     audioDurationMs: integer("audio_duration_ms"),
     scope: text("scope").notNull().default("global"),
+    roomId: uuid("room_id").references(() => chatRooms.id, {
+      onDelete: "cascade",
+    }),
     senderIp: text("sender_ip").notNull().default(""),
     latitude: doublePrecision("latitude"),
     longitude: doublePrecision("longitude"),
@@ -85,6 +105,7 @@ export const chatMessages = pgTable(
     index("chat_messages_expires_at_idx").on(table.expiresAt),
     index("chat_messages_created_at_idx").on(table.createdAt),
     index("chat_messages_scope_created_idx").on(table.scope, table.createdAt),
+    index("chat_messages_room_id_idx").on(table.roomId),
     index("chat_messages_sender_ip_idx").on(table.senderIp),
   ],
 );
@@ -93,5 +114,7 @@ export type SharedTextRow = typeof sharedTexts.$inferSelect;
 export type NewSharedTextRow = typeof sharedTexts.$inferInsert;
 export type SharedFileRow = typeof sharedFiles.$inferSelect;
 export type NewSharedFileRow = typeof sharedFiles.$inferInsert;
+export type ChatRoomRow = typeof chatRooms.$inferSelect;
+export type NewChatRoomRow = typeof chatRooms.$inferInsert;
 export type ChatMessageRow = typeof chatMessages.$inferSelect;
 export type NewChatMessageRow = typeof chatMessages.$inferInsert;

@@ -9,7 +9,12 @@ interface TypingEntry {
 const TYPING_TTL_MS = 3500;
 const rooms = new Map<string, Map<string, TypingEntry>>();
 
-function getRoomKey(scope: ChatScope, clientIp: string): string {
+function getRoomKey(
+  scope: ChatScope,
+  clientIp: string,
+  roomId?: string | null,
+): string {
+  if (scope === "private" && roomId) return `private:${roomId}`;
   if (scope === "same-ip") return `same-ip:${clientIp}`;
   return scope;
 }
@@ -17,11 +22,12 @@ function getRoomKey(scope: ChatScope, clientIp: string): string {
 export function setTypingStatus(params: {
   scope: ChatScope;
   clientIp: string;
+  roomId?: string | null;
   senderId: string;
   senderName: string;
   isTyping: boolean;
 }): void {
-  const key = getRoomKey(params.scope, params.clientIp);
+  const key = getRoomKey(params.scope, params.clientIp, params.roomId);
   let room = rooms.get(key);
 
   if (!params.isTyping) {
@@ -45,9 +51,10 @@ export function setTypingStatus(params: {
 export function getActiveTypers(params: {
   scope: ChatScope;
   clientIp: string;
+  roomId?: string | null;
   excludeSenderId?: string | null;
 }): { senderId: string; senderName: string }[] {
-  const key = getRoomKey(params.scope, params.clientIp);
+  const key = getRoomKey(params.scope, params.clientIp, params.roomId);
   const room = rooms.get(key);
   if (!room) return [];
 

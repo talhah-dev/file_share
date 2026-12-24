@@ -1,4 +1,4 @@
-export type ChatScope = "global" | "same-ip" | "nearby";
+export type ChatScope = "global" | "same-ip" | "nearby" | "private";
 
 export interface GeoCoords {
   latitude: number;

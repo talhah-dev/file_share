@@ -9,6 +9,7 @@ import {
   CornerUpLeft,
   Globe,
   Loader2,
+  Lock,
   MapPin,
   Pencil,
   Send,
@@ -28,6 +29,7 @@ import {
   MessageScroller,
 } from "@/components/agents/message";
 import { VoiceNote } from "@/components/agents/voice-note";
+import type { PrivateRoomSummary } from "@/components/chat/private-room-modal";
 import { RoomPicker } from "@/components/chat/room-picker";
 import { VoiceNotePlayer } from "@/components/chat/voice-note-player";
 import { OfflineBanner } from "@/components/filzo/offline-banner";
@@ -76,7 +78,18 @@ interface ChatListResponse {
   serverTime: number;
 }
 
-function getRoomMeta(scope: ChatScope, radius: number) {
+function getRoomMeta(
+  scope: ChatScope,
+  radius: number,
+  privateRoomName?: string | null,
+) {
+  if (scope === "private") {
+    return {
+      label: privateRoomName || "Private Room",
+      icon: Lock,
+      empty: "No messages in this private room yet.",
+    };
+  }
   if (scope === "same-ip") {
     return { label: "Same IP", icon: Shield, empty: "No messages on this Wi-Fi yet." };
   }
@@ -189,9 +202,13 @@ async function fetchChatMessages(
   radius: number,
   coords: GeoCoords | null,
   senderId?: string | null,
+  roomId?: string | null,
 ): Promise<ChatListResponse> {
   const sp = new URLSearchParams({ scope, limit: "150" });
   if (senderId) sp.set("senderId", senderId);
+  if (scope === "private" && roomId) {
+    sp.set("roomId", roomId);
+  }
   if (scope === "nearby" && coords) {
     sp.set("lat", String(coords.latitude));
     sp.set("lng", String(coords.longitude));
@@ -227,6 +244,7 @@ export function ChatRoom() {
 
   const [identity, setIdentity] = useState<{ senderId: string; senderName: string } | null>(null);
   const [activeRoom, setActiveRoom] = useState<ChatScope | null>(null);
+  const [activePrivateRoom, setActivePrivateRoom] = useState<PrivateRoomSummary | null>(null);
   const [radius, setRadius] = useState(DEFAULT_NEARBY_RADIUS);
   const [coords, setCoords] = useState<GeoCoords | null>(null);
   const [locating, setLocating] = useState(false);
@@ -271,18 +289,28 @@ export function ChatRoom() {
         "chat",
         activeRoom ?? "none",
         activeRoom === "nearby" ? radius : 0,
+        activeRoom === "private" ? (activePrivateRoom?.id ?? "") : "",
       ] as const,
-    [activeRoom, radius],
+    [activeRoom, radius, activePrivateRoom?.id],
   );
 
   const canQuery = Boolean(
-    activeRoom && (activeRoom !== "nearby" || coords !== null),
+    activeRoom &&
+      (activeRoom !== "nearby" || coords !== null) &&
+      (activeRoom !== "private" || activePrivateRoom !== null),
   );
 
   // Poll every 2 seconds while inside an active room (Option 1 — Vercel-friendly).
   const chatQuery = useQuery({
     queryKey: chatQueryKey,
-    queryFn: () => fetchChatMessages(activeRoom!, radius, coords, identity?.senderId),
+    queryFn: () =>
+      fetchChatMessages(
+        activeRoom!,
+        radius,
+        coords,
+        identity?.senderId,
+        activePrivateRoom?.id,
+      ),
     enabled: canQuery,
     staleTime: 0,
     refetchInterval: 2000,
@@ -303,11 +331,12 @@ export function ChatRoom() {
           senderId: identity.senderId,
           senderName: identity.senderName,
           scope: activeRoom,
+          roomId: activeRoom === "private" ? activePrivateRoom?.id ?? null : null,
           isTyping,
         }),
       }).catch(() => {});
     },
-    [identity, activeRoom],
+    [identity, activeRoom, activePrivateRoom?.id],
   );
 
   const handleSelectRoom = useCallback(
@@ -379,6 +408,9 @@ export function ChatRoom() {
           senderName: identity.senderName,
           content: input.content,
           scope: activeRoom,
+          ...(activeRoom === "private" && activePrivateRoom
+            ? { roomId: activePrivateRoom.id }
+            : {}),
           ...(activeRoom === "nearby" && coords
             ? { latitude: coords.latitude, longitude: coords.longitude }
             : {}),
@@ -424,6 +456,9 @@ export function ChatRoom() {
       formData.append("senderName", identity.senderName);
       formData.append("scope", activeRoom);
       formData.append("durationMs", String(Math.round(input.durationMs)));
+      if (activeRoom === "private" && activePrivateRoom) {
+        formData.append("roomId", activePrivateRoom.id);
+      }
       if (activeRoom === "nearby" && coords) {
         formData.append("latitude", String(coords.latitude));
         formData.append("longitude", String(coords.longitude));
@@ -633,12 +668,18 @@ export function ChatRoom() {
           locating={locating}
           locationError={locationError}
           onSelectRoom={handleSelectRoom}
+          onEnterPrivateRoom={(room) => {
+            setErrorMsg(null);
+            setLocationError(null);
+            setActivePrivateRoom(room);
+            setActiveRoom("private");
+          }}
         />
       </>
     );
   }
 
-  const roomMeta = getRoomMeta(activeRoom, radius);
+  const roomMeta = getRoomMeta(activeRoom, radius, activePrivateRoom?.name);
   const RoomIcon = roomMeta.icon;
 
   return (
@@ -650,7 +691,10 @@ export function ChatRoom() {
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setActiveRoom(null)}
+              onClick={() => {
+                setActiveRoom(null);
+                setActivePrivateRoom(null);
+              }}
               aria-label="Change chat room"
               title="Change room"
               className="filzo-surface-interactive inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-surface-variant"

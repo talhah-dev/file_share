@@ -1,8 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Globe, Loader2, MapPin, Shield } from "lucide-react";
+import { ArrowLeft, Globe, Loader2, Lock, MapPin, Plus, Shield } from "lucide-react";
+import {
+  PrivateRoomModal,
+  type PrivateRoomSummary,
+} from "@/components/chat/private-room-modal";
 import { ThemeToggler } from "@/components/ui/theme-toggler";
 import { NEARBY_RADII, type ChatScope } from "@/lib/geo";
 import { cn } from "@/lib/utils";
@@ -13,13 +17,15 @@ export interface RoomPickerProps {
   locating: boolean;
   locationError: string | null;
   onSelectRoom: (scope: ChatScope) => void;
+  onEnterPrivateRoom: (room: PrivateRoomSummary) => void;
 }
 
 /**
- * 3-mode entry screen for /chat ordered:
+ * 4-mode entry screen for /chat ordered:
  * 1. Nearby Area (default 500 m)
  * 2. Same IP
  * 3. Global
+ * 4. Private Room (Create / Join with password)
  */
 export function RoomPicker({
   selectedRadius,
@@ -27,7 +33,9 @@ export function RoomPicker({
   locating,
   locationError,
   onSelectRoom,
+  onEnterPrivateRoom,
 }: RoomPickerProps) {
+  const [privateModalMode, setPrivateModalMode] = useState<"create" | "join" | null>(null);
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col px-4 py-6 sm:px-6 sm:py-10">
       <header className="flex items-center justify-between">
@@ -153,8 +161,50 @@ export function RoomPicker({
               </p>
             </div>
           </button>
+
+          {/* 4. Private Room (Create / Join with password) */}
+          <div className="filzo-panel flex w-full flex-col gap-3.5 rounded-[16px] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div className="flex items-center gap-4">
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-[13px] bg-surface-container text-primary ring-1 ring-inset ring-border">
+                <Lock className="size-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[15.5px] font-semibold tracking-[-0.015em] text-foreground">
+                  Private Room
+                </div>
+                <p className="mt-0.5 text-[13px] text-on-surface-subtle">
+                  Create or join a password-protected room.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 pl-[60px] sm:pl-0">
+              <button
+                type="button"
+                onClick={() => setPrivateModalMode("join")}
+                className="filzo-surface-interactive inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] px-3.5 text-[12.5px] font-medium text-on-surface-variant"
+              >
+                Join
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrivateModalMode("create")}
+                className="filzo-btn-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] px-3.5 text-[12.5px] font-semibold"
+              >
+                <Plus className="size-3.5" />
+                Create
+              </button>
+            </div>
+          </div>
         </div>
       </main>
+
+      <PrivateRoomModal
+        mode={privateModalMode}
+        onClose={() => setPrivateModalMode(null)}
+        onSwitchMode={setPrivateModalMode}
+        onEnterRoom={onEnterPrivateRoom}
+      />
     </div>
   );
 }

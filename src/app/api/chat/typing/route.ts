@@ -6,7 +6,8 @@ import { getClientIp, jsonError } from "@/lib/server/request";
 const typingSchema = z.object({
   senderId: z.string().trim().min(4).max(80),
   senderName: z.string().trim().min(1).max(32),
-  scope: z.enum(["global", "same-ip", "nearby"]).default("global"),
+  scope: z.enum(["global", "same-ip", "nearby", "private"]).default("global"),
+  roomId: z.string().uuid().optional().nullable(),
   isTyping: z.boolean().default(true),
 });
 
@@ -27,6 +28,7 @@ export async function POST(request: Request) {
   setTypingStatus({
     scope: parsed.data.scope,
     clientIp,
+    roomId: parsed.data.scope === "private" ? parsed.data.roomId ?? null : null,
     senderId: parsed.data.senderId,
     senderName: parsed.data.senderName,
     isTyping: parsed.data.isTyping,

@@ -66,12 +66,31 @@ export function FilzoToolbar({
     () => [
       {
         id: "same-ip",
-        label: "Only same IP",
-        ariaLabel: onlySameIp ? "Same IP mode on" : "Only same IP",
+        ariaLabel: onlySameIp ? "Only same IP: on" : "Only same IP: off",
         icon: onlySameIp ? (
           <Shield className="size-3.5 text-primary" />
         ) : (
           <Globe className="size-3.5" />
+        ),
+        label: (
+          <span className="inline-flex items-center gap-2">
+            <span
+              className={cn(
+                onlySameIp
+                  ? "text-[#7c3aed] dark:text-[#e4cdff]"
+                  : "text-on-surface-variant",
+              )}
+            >
+              Only same IP
+            </span>
+            <span
+              data-checked={onlySameIp}
+              aria-hidden="true"
+              className="filzo-switch-track"
+            >
+              <span className="filzo-switch-thumb" />
+            </span>
+          </span>
         ),
         onClick: () => onToggleSameIp(!onlySameIp),
       },
@@ -83,7 +102,7 @@ export function FilzoToolbar({
           <RefreshCw
             className={cn(
               "size-3.5 transition-transform duration-300",
-              isRefreshing && "animate-spin text-primary",
+              isRefreshing && "animate-spin",
             )}
           />
         ),
@@ -97,11 +116,17 @@ export function FilzoToolbar({
     () => [
       {
         id: "room",
-        label: roomCode ? `#${roomCode}` : "Room",
-        ariaLabel: roomCode ? `Room ${roomCode}` : "Custom room",
-        icon: (
-          <Hash className={cn("size-3.5", roomCode && "text-primary")} />
+        label: (
+          <span
+            className={cn(
+              roomCode && "font-mono text-[#7c3aed] dark:text-[#e4cdff]",
+            )}
+          >
+            {roomCode ? `#${roomCode}` : "Room"}
+          </span>
         ),
+        ariaLabel: roomCode ? `Room ${roomCode}` : "Custom room",
+        icon: <Hash className={cn("size-3.5", roomCode && "text-primary")} />,
         onClick: () => setRoomOpen((v) => !v),
       },
       {
@@ -117,7 +142,7 @@ export function FilzoToolbar({
 
   return (
     <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      {/* Right-side connected action rail: Same IP + Refresh always shown, Room + Chat spring open */}
+      {/* Right-side connected action rail: Only same IP toggle + Refresh always shown, Room + Chat spring open */}
       <div className="relative order-1 flex w-full flex-col items-end sm:order-2 sm:w-auto">
         <OverflowActions
           size="sm"
@@ -130,16 +155,6 @@ export function FilzoToolbar({
           classNames={{
             track: "filzo-surface border-border/80 bg-surface-container-low/90",
             action: "cursor-pointer font-medium",
-            primaryAction: cn(
-              onlySameIp
-                ? "first:text-[#7c3aed] first:ring-1 first:ring-inset first:ring-primary/40 dark:first:text-[#e4cdff]"
-                : "",
-            ),
-            overflowAction: cn(
-              roomCode
-                ? "first:text-[#7c3aed] first:ring-1 first:ring-inset first:ring-primary/40 dark:first:text-[#e4cdff]"
-                : "",
-            ),
             toggle: "cursor-pointer",
           }}
         />
