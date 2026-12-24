@@ -17,6 +17,7 @@ export async function GET(request: Request, context: RouteContext) {
 
     const url = new URL(request.url);
     const inline = url.searchParams.get("inline") === "1";
+    const proxy = url.searchParams.get("proxy") === "1";
 
     const clientIp = getClientIp(request);
     const db = getDb();
@@ -39,16 +40,16 @@ export async function GET(request: Request, context: RouteContext) {
       return jsonError("File storage URL is invalid", 422);
     }
 
-    // For Same-IP files, stream bytes through the server so the raw Blob URL
-    // is never revealed to the browser.
-    if (row.sameIpOnly) {
+    // Stream bytes through the server when Same-IP (privacy: never expose raw Blob URL)
+    // or when ?proxy=1 is requested (same-origin CORS-safe fetch for clipboard copy).
+    if (row.sameIpOnly || proxy) {
       const upstream = await fetch(row.storageKey);
       if (!upstream.ok || !upstream.body) {
         return jsonError("File unavailable", 502);
       }
 
       const safeName = row.name.replace(/[\r\n"]/g, "_");
-      const disposition = inline
+      const disposition = inline || proxy
         ? `inline; filename="${safeName}"`
         : `attachment; filename="${safeName}"`;
 
@@ -57,7 +58,7 @@ export async function GET(request: Request, context: RouteContext) {
         headers: {
           "Content-Type": row.mimeType || "application/octet-stream",
           "Content-Disposition": disposition,
-          "Cache-Control": "private, no-store",
+          "Cache-Control": row.sameIpOnly ? "private, no-store" : "private, max-age=300",
         },
       });
     }

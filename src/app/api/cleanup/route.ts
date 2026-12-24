@@ -1,7 +1,13 @@
 import { connection, NextResponse } from "next/server";
 import { lte } from "drizzle-orm";
 import { getDb } from "@/db";
-import { chatMessages, sharedFiles, sharedTexts } from "@/db/schema";
+import {
+  chatMessages,
+  chatRoomReads,
+  chatRooms,
+  sharedFiles,
+  sharedTexts,
+} from "@/db/schema";
 import { deleteBlobUrls } from "@/lib/server/blob";
 import { jsonError } from "@/lib/server/request";
 
@@ -20,7 +26,9 @@ async function runCleanup() {
     const db = getDb();
     const now = new Date();
 
-    const [deletedTexts, deletedFiles, deletedChats] = await Promise.all([
+    const staleReadsBefore = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+    const [deletedTexts, deletedFiles, deletedChats, deletedRooms] = await Promise.all([
       db
         .delete(sharedTexts)
         .where(lte(sharedTexts.expiresAt, now))
@@ -33,7 +41,13 @@ async function runCleanup() {
         .delete(chatMessages)
         .where(lte(chatMessages.expiresAt, now))
         .returning({ id: chatMessages.id, audioUrl: chatMessages.audioUrl }),
+      db
+        .delete(chatRooms)
+        .where(lte(chatRooms.expiresAt, now))
+        .returning({ id: chatRooms.id }),
     ]);
+
+    await db.delete(chatRoomReads).where(lte(chatRoomReads.lastReadAt, staleReadsBefore));
 
     const blobUrls = [
       ...deletedFiles
@@ -57,6 +71,7 @@ async function runCleanup() {
       deletedTexts: deletedTexts.length,
       deletedFiles: deletedFiles.length,
       deletedChats: deletedChats.length,
+      deletedRooms: deletedRooms.length,
       cleanedAt: now.toISOString(),
     });
   } catch (error) {

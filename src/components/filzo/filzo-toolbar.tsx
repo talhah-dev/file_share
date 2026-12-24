@@ -30,6 +30,8 @@ export interface FilzoToolbarProps {
   roomCode: string | null;
   onChangeRoom: (code: string | null) => void;
   onToast: (message: string, tone?: "default" | "success" | "destructive") => void;
+  unreadChatCount?: number;
+  onOpenChat?: () => void;
   userIp: string;
   isRefreshing: boolean;
   onRefresh: () => void;
@@ -50,6 +52,8 @@ export function FilzoToolbar({
   roomCode,
   onChangeRoom,
   onToast,
+  unreadChatCount = 0,
+  onOpenChat,
   isRefreshing,
   onRefresh,
 }: FilzoToolbarProps) {
@@ -132,33 +136,66 @@ export function FilzoToolbar({
       },
       {
         id: "chat",
-        label: "Chat",
-        ariaLabel: "Open chat rooms",
-        icon: <MessageCircle className="size-3.5" />,
-        onClick: () => router.push("/chat"),
+        label: (
+          <span className="inline-flex items-center gap-1.5">
+            <span>Chat</span>
+            {unreadChatCount > 0 && (
+              <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] font-semibold leading-4 text-primary-foreground">
+                {unreadChatCount > 99 ? "99+" : unreadChatCount}
+              </span>
+            )}
+          </span>
+        ),
+        ariaLabel:
+          unreadChatCount > 0
+            ? `Open chat rooms (${unreadChatCount} unread)`
+            : "Open chat rooms",
+        icon: (
+          <span className="relative inline-flex">
+            <MessageCircle className="size-3.5" />
+            {unreadChatCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -top-0.5 size-2 animate-pulse rounded-full bg-emerald-500"
+              />
+            )}
+          </span>
+        ),
+        onClick: () => {
+          onOpenChat?.();
+          router.push("/chat");
+        },
       },
     ],
-    [roomCode, router],
+    [roomCode, router, unreadChatCount, onOpenChat],
   );
 
   return (
     <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       {/* Right-side connected action rail: Only same IP toggle + Refresh always shown, Room + Chat spring open */}
       <div className="relative order-1 flex w-full flex-col items-end sm:order-2 sm:w-auto">
-        <OverflowActions
-          size="sm"
-          primaryActions={primaryActions}
-          overflowActions={overflowActions}
-          expanded={actionsExpanded}
-          onExpandedChange={setActionsExpanded}
-          openLabel="More actions"
-          closeLabel="Hide actions"
-          classNames={{
-            track: "filzo-surface border-border/80 bg-surface-container-low/90",
-            action: "cursor-pointer font-medium",
-            toggle: "cursor-pointer",
-          }}
-        />
+        <div className="relative inline-flex">
+          <OverflowActions
+            size="sm"
+            primaryActions={primaryActions}
+            overflowActions={overflowActions}
+            expanded={actionsExpanded}
+            onExpandedChange={setActionsExpanded}
+            openLabel="More actions"
+            closeLabel="Hide actions"
+            classNames={{
+              track: "filzo-surface border-border/80 bg-surface-container-low/90",
+              action: "cursor-pointer font-medium",
+              toggle: "cursor-pointer",
+            }}
+          />
+          {unreadChatCount > 0 && !actionsExpanded && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute right-0.5 top-0.5 size-2.5 animate-pulse rounded-full bg-emerald-500 ring-2 ring-background"
+            />
+          )}
+        </div>
 
         <div className="relative w-full">
           <RoomCodeControl

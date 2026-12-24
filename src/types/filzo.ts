@@ -40,6 +40,8 @@ export interface SharedFileItem {
   pinned: boolean;
   sameIpOnly: boolean;
   roomCode?: string | null;
+  groupId?: string | null;
+  groupLabel?: string | null;
   senderIp: string;
   createdAt: number;
   expiresAt: number;

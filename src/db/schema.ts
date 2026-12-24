@@ -5,8 +5,10 @@ import {
   index,
   integer,
   pgTable,
+  primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -45,6 +47,8 @@ export const sharedFiles = pgTable(
     pinned: boolean("pinned").notNull().default(false),
     sameIpOnly: boolean("same_ip_only").notNull().default(false),
     roomCode: text("room_code"),
+    groupId: uuid("group_id"),
+    groupLabel: text("group_label"),
     senderIp: text("sender_ip").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -55,6 +59,7 @@ export const sharedFiles = pgTable(
     index("shared_files_expires_at_idx").on(table.expiresAt),
     index("shared_files_sender_ip_idx").on(table.senderIp),
     index("shared_files_room_code_idx").on(table.roomCode),
+    index("shared_files_group_id_idx").on(table.groupId),
     index("shared_files_pinned_created_idx").on(table.pinned, table.createdAt),
   ],
 );
@@ -110,6 +115,44 @@ export const chatMessages = pgTable(
   ],
 );
 
+export const chatMessageReactions = pgTable(
+  "chat_message_reactions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => chatMessages.id, { onDelete: "cascade" }),
+    senderId: text("sender_id").notNull(),
+    emoji: text("emoji").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("chat_message_reactions_message_id_idx").on(table.messageId),
+    uniqueIndex("chat_message_reactions_unique_idx").on(
+      table.messageId,
+      table.senderId,
+      table.emoji,
+    ),
+  ],
+);
+
+export const chatRoomReads = pgTable(
+  "chat_room_reads",
+  {
+    roomKey: text("room_key").notNull(),
+    senderId: text("sender_id").notNull(),
+    lastReadAt: timestamp("last_read_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.roomKey, table.senderId] }),
+    index("chat_room_reads_last_read_idx").on(table.lastReadAt),
+  ],
+);
+
 export type SharedTextRow = typeof sharedTexts.$inferSelect;
 export type NewSharedTextRow = typeof sharedTexts.$inferInsert;
 export type SharedFileRow = typeof sharedFiles.$inferSelect;
@@ -118,3 +161,5 @@ export type ChatRoomRow = typeof chatRooms.$inferSelect;
 export type NewChatRoomRow = typeof chatRooms.$inferInsert;
 export type ChatMessageRow = typeof chatMessages.$inferSelect;
 export type NewChatMessageRow = typeof chatMessages.$inferInsert;
+export type ChatMessageReactionRow = typeof chatMessageReactions.$inferSelect;
+export type ChatRoomReadRow = typeof chatRoomReads.$inferSelect;

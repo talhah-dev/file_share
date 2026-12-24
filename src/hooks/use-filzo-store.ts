@@ -8,9 +8,11 @@ import {
   useClearFilesMutation,
   useClearTextsMutation,
   useCreateTextMutation,
+  useDeleteFileGroupMutation,
   useDeleteFileMutation,
   useDeleteTextMutation,
   useFilesQuery,
+  usePatchFileGroupMutation,
   usePatchFileMutation,
   usePatchTextMutation,
   useTextsQuery,
@@ -78,7 +80,9 @@ export function useFilzoStore() {
 
   const uploadFileMutation = useUploadFileMutation();
   const patchFileMutation = usePatchFileMutation();
+  const patchFileGroupMutation = usePatchFileGroupMutation();
   const deleteFileMutation = useDeleteFileMutation();
+  const deleteFileGroupMutation = useDeleteFileGroupMutation();
   const clearFilesMutation = useClearFilesMutation();
 
   const showToast = useCallback(
@@ -321,9 +325,21 @@ export function useFilzoStore() {
   }, [clearTextsMutation, scope, roomCode, showToast]);
 
   const addFiles = useCallback(
-    (selectedFiles: File[]) => {
+    (
+      selectedFiles: File[],
+      options?: { asGroup?: boolean; groupLabel?: string },
+    ) => {
       if (selectedFiles.length === 0) return;
       setNow(Date.now());
+
+      const shouldGroup = Boolean(options?.asGroup && selectedFiles.length > 1);
+      const groupId =
+        shouldGroup && typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : null;
+      const groupLabel = shouldGroup
+        ? options?.groupLabel?.trim().slice(0, 80) || `${selectedFiles.length} files`
+        : null;
 
       const batch: FileUploadItem[] = selectedFiles.map((file) => ({
         id: createLocalId("upl"),
@@ -340,6 +356,8 @@ export function useFilzoStore() {
             file: entry.file,
             sameIpOnly: onlySameIp,
             roomCode,
+            groupId,
+            groupLabel,
             onProgress: (percentage) => {
               setUploadQueue((prev) =>
                 prev.map((q) => (q.id === entry.id ? { ...q, progress: percentage } : q)),
@@ -353,7 +371,10 @@ export function useFilzoStore() {
             ),
           );
 
-          showToast(`Uploaded ${entry.file.name}`, "success");
+          showToast(
+            shouldGroup ? `Uploaded to ${groupLabel}` : `Uploaded ${entry.file.name}`,
+            "success",
+          );
 
           window.setTimeout(() => {
             setUploadQueue((prev) => prev.filter((q) => q.id !== entry.id));
@@ -508,6 +529,100 @@ export function useFilzoStore() {
     );
   }, [clearFilesMutation, scope, roomCode, showToast]);
 
+  const togglePinFileGroup = useCallback(
+    (groupId: string, currentlyPinned: boolean) => {
+      const next = !currentlyPinned;
+      patchFileGroupMutation.mutate(
+        { groupId, pinned: next },
+        {
+          onSuccess: () => showToast(next ? "Group pinned" : "Group unpinned"),
+          onError: (err) => {
+            showToast(err instanceof Error ? err.message : "Failed to update group", "destructive");
+          },
+        },
+      );
+    },
+    [patchFileGroupMutation, showToast],
+  );
+
+  const deleteFileGroup = useCallback(
+    (groupId: string, groupItems: SharedFileItem[]) => {
+      if (groupItems.length === 0) return;
+
+      const existing = pendingDeletesRef.current.get(`group:${groupId}`);
+      if (existing) window.clearTimeout(existing.timer);
+
+      const idSet = new Set(groupItems.map((i) => i.id));
+      queryClient.setQueriesData<ApiListResponse<SharedFileItem>>(
+        { queryKey: filzoQueryKeys.files() },
+        (old) => {
+          if (!old) return old;
+          const next = old.items.filter((f) => !idSet.has(f.id));
+          if (next.length === old.items.length) return old;
+          return { ...old, items: next, total: Math.max(0, next.length) };
+        },
+      );
+
+      const restore = () => {
+        const pending = pendingDeletesRef.current.get(`group:${groupId}`);
+        if (pending) {
+          window.clearTimeout(pending.timer);
+          pendingDeletesRef.current.delete(`group:${groupId}`);
+        }
+        const targetRoom = groupItems[0]?.roomCode ?? null;
+        const hasPrivate = groupItems.some((i) => i.sameIpOnly);
+        const scopes: ApiScope[] = hasPrivate ? ["all", "same-ip"] : ["all"];
+        for (const s of scopes) {
+          queryClient.setQueryData<ApiListResponse<SharedFileItem>>(
+            filzoQueryKeys.fileList(s, targetRoom, ""),
+            (old) => {
+              if (!old) return old;
+              const existingIds = new Set(old.items.map((f) => f.id));
+              const additions = groupItems.filter((f) => !existingIds.has(f.id));
+              if (additions.length === 0) return old;
+              return {
+                ...old,
+                items: sortByPinnedAndDate([...additions, ...old.items]),
+                total: old.total + additions.length,
+              };
+            },
+          );
+        }
+        showToast("Group restored", "success");
+      };
+
+      const flush = () => {
+        pendingDeletesRef.current.delete(`group:${groupId}`);
+        deleteFileGroupMutation.mutate(groupId, {
+          onError: () => restore(),
+        });
+      };
+
+      const timer = window.setTimeout(flush, UNDO_DELAY_MS);
+      pendingDeletesRef.current.set(`group:${groupId}`, { timer, flush });
+
+      showToast(`Deleted ${groupItems.length} files`, "destructive", {
+        durationMs: UNDO_DELAY_MS,
+        action: { label: "Undo", onClick: restore },
+      });
+    },
+    [queryClient, deleteFileGroupMutation, showToast],
+  );
+
+  const downloadFileGroup = useCallback(
+    (groupId: string, label: string) => {
+      const anchor = document.createElement("a");
+      anchor.href = `/api/files/group/${groupId}/download`;
+      anchor.download = `${label}.zip`;
+      anchor.rel = "noopener noreferrer";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      showToast(`Downloading ${label}.zip`, "success");
+    },
+    [showToast],
+  );
+
   const downloadFile = useCallback(
     (item: SharedFileItem) => {
       const href = item.downloadUrl || `/api/files/${item.id}/download`;
@@ -599,10 +714,13 @@ export function useFilzoStore() {
     addFiles,
     removeQueueItem,
     togglePinFile,
+    togglePinFileGroup,
     toggleScopeFile,
     deleteFile,
+    deleteFileGroup,
     clearFiles,
     downloadFile,
+    downloadFileGroup,
     refresh,
   };
 }

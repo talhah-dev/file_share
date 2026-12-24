@@ -1,8 +1,25 @@
 import { connection, NextResponse } from "next/server";
-import { and, asc, between, eq, gt, isNotNull, lte } from "drizzle-orm";
+import {
+  and,
+  asc,
+  between,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  lte,
+  ne,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { chatMessages, type ChatMessageRow } from "@/db/schema";
+import {
+  chatMessageReactions,
+  chatMessages,
+  chatRoomReads,
+  type ChatMessageRow,
+} from "@/db/schema";
+import type { ChatReactionSummary } from "@/lib/chat-reactions";
 import {
   DEFAULT_NEARBY_RADIUS,
   getBoundingBox,
@@ -15,7 +32,12 @@ import {
 } from "@/lib/geo";
 import { BlobConfigError, deleteBlobUrls, uploadFileToBlob } from "@/lib/server/blob";
 import { hasRoomAccess } from "@/lib/server/chat-rooms";
-import { getActiveTypers, setTypingStatus } from "@/lib/server/chat-typing";
+import {
+  getActiveTypers,
+  getChatRoomKey,
+  recordPresence,
+  setTypingStatus,
+} from "@/lib/server/chat-typing";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { getChatExpiresAt, getClientIp, isUuid, jsonError } from "@/lib/server/request";
 
@@ -36,7 +58,12 @@ const createChatTextSchema = z.object({
   replyToPreview: z.string().trim().max(160).optional().nullable(),
 });
 
-function serializeChatRow(row: ChatMessageRow, distanceM?: number | null) {
+function serializeChatRow(
+  row: ChatMessageRow,
+  distanceM?: number | null,
+  reactions: ChatReactionSummary[] = [],
+  readByOthers = false,
+) {
   return {
     id: row.id,
     senderId: row.senderId,
@@ -50,6 +77,8 @@ function serializeChatRow(row: ChatMessageRow, distanceM?: number | null) {
     replyToId: row.replyToId ?? null,
     replyToSender: row.replyToSender ?? null,
     replyToPreview: row.replyToPreview ?? null,
+    reactions,
+    readByOthers,
     createdAt: row.createdAt.getTime(),
     expiresAt: row.expiresAt.getTime(),
   };
@@ -168,8 +197,45 @@ export async function GET(request: Request) {
       .orderBy(asc(chatMessages.createdAt))
       .limit(limit);
 
-    // For nearby room, perform exact Haversine filtering and strip raw lat/lng for privacy.
-    const items =
+    const viewerSenderId = url.searchParams.get("senderId")?.trim() || null;
+    const roomKey = getChatRoomKey(scope, clientIp, scope === "private" ? roomIdParam : null);
+
+    // Record presence heartbeat (reuses the 2s poll, zero extra requests)
+    const onlineCount = recordPresence({
+      scope,
+      clientIp,
+      roomId: scope === "private" ? roomIdParam : null,
+      senderId: viewerSenderId,
+    });
+
+    // Upsert caller's read receipt & fetch highest read timestamp from any other participant
+    let otherMaxReadAtMs = 0;
+    if (viewerSenderId) {
+      await db
+        .insert(chatRoomReads)
+        .values({ roomKey, senderId: viewerSenderId, lastReadAt: now })
+        .onConflictDoUpdate({
+          target: [chatRoomReads.roomKey, chatRoomReads.senderId],
+          set: { lastReadAt: now },
+        });
+      const [maxRow] = await db
+        .select({
+          maxReadAt: sql<string | null>`max(${chatRoomReads.lastReadAt})`,
+        })
+        .from(chatRoomReads)
+        .where(
+          and(
+            eq(chatRoomReads.roomKey, roomKey),
+            ne(chatRoomReads.senderId, viewerSenderId),
+          ),
+        );
+      if (maxRow?.maxReadAt) {
+        otherMaxReadAtMs = new Date(maxRow.maxReadAt).getTime();
+      }
+    }
+
+    // Batch-fetch reactions for all returned messages in one query
+    const visibleRows =
       scope === "nearby"
         ? rows.flatMap((row) => {
             if (row.latitude === null || row.longitude === null) return [];
@@ -180,15 +246,68 @@ export async function GET(request: Request) {
               row.longitude,
             );
             if (dist > radiusMeters) return [];
-            return [serializeChatRow(row, Math.round(dist))];
+            return [{ row, dist: Math.round(dist) }];
           })
-        : rows.map((row) => serializeChatRow(row));
+        : rows.map((row) => ({ row, dist: null as number | null }));
+
+    const reactionMap = new Map<string, ChatReactionSummary[]>();
+    const messageIds = visibleRows.map((entry) => entry.row.id);
+    if (messageIds.length > 0) {
+      const rxRows = await db
+        .select({
+          messageId: chatMessageReactions.messageId,
+          emoji: chatMessageReactions.emoji,
+          senderId: chatMessageReactions.senderId,
+        })
+        .from(chatMessageReactions)
+        .where(inArray(chatMessageReactions.messageId, messageIds));
+
+      const grouped = new Map<
+        string,
+        Map<string, { count: number; reactedByMe: boolean }>
+      >();
+      for (const rx of rxRows) {
+        let byEmoji = grouped.get(rx.messageId);
+        if (!byEmoji) {
+          byEmoji = new Map();
+          grouped.set(rx.messageId, byEmoji);
+        }
+        const entry = byEmoji.get(rx.emoji) ?? { count: 0, reactedByMe: false };
+        entry.count += 1;
+        if (viewerSenderId && rx.senderId === viewerSenderId) {
+          entry.reactedByMe = true;
+        }
+        byEmoji.set(rx.emoji, entry);
+      }
+
+      for (const [msgId, byEmoji] of grouped.entries()) {
+        reactionMap.set(
+          msgId,
+          Array.from(byEmoji.entries()).map(([emoji, info]) => ({
+            emoji,
+            count: info.count,
+            reactedByMe: info.reactedByMe,
+          })),
+        );
+      }
+    }
+
+    const items = visibleRows.map(({ row, dist }) => {
+      const isMine = Boolean(viewerSenderId && row.senderId === viewerSenderId);
+      const readByOthers = isMine && otherMaxReadAtMs >= row.createdAt.getTime();
+      return serializeChatRow(
+        row,
+        dist,
+        reactionMap.get(row.id) ?? [],
+        readByOthers,
+      );
+    });
 
     const typing = getActiveTypers({
       scope,
       clientIp,
       roomId: scope === "private" ? roomIdParam : null,
-      excludeSenderId: url.searchParams.get("senderId"),
+      excludeSenderId: viewerSenderId,
     });
 
     return NextResponse.json({
@@ -196,6 +315,7 @@ export async function GET(request: Request) {
       scope,
       items,
       typing,
+      onlineCount,
       serverTime: now.getTime(),
     });
   } catch (error) {

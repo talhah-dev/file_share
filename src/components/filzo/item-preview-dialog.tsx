@@ -23,7 +23,11 @@ import {
 import { CodePreview } from "@/components/filzo/code-preview";
 import { FilePreviewBody } from "@/components/filzo/file-preview-body";
 import { detectTextContent, isTextPreviewableExtension } from "@/lib/content-detect";
-import { formatExpiry, formatRelativeTime } from "@/lib/filzo-utils";
+import {
+  formatExpiry,
+  formatRelativeTime,
+  getFileCopyLabel,
+} from "@/lib/filzo-utils";
 import { cn } from "@/lib/utils";
 import type { PreviewTarget, SharedFileItem, SharedTextItem } from "@/types/filzo";
 
@@ -314,7 +318,7 @@ export function ItemPreviewDialog({
                       ? "Copied"
                       : target.kind === "text"
                         ? "Copy"
-                        : "Copy link",
+                        : getFileCopyLabel(target.item),
                     icon: copied ? (
                       <Check className="size-3.5 text-primary" />
                     ) : (

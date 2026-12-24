@@ -1,7 +1,16 @@
 "use client";
 
 import React, { useRef, useState, useCallback } from "react";
-import { CloudUpload, Trash2, CheckCircle2, AlertCircle, Lock, Globe } from "lucide-react";
+import {
+  CloudUpload,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  Lock,
+  Globe,
+  Layers,
+  X,
+} from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +29,10 @@ export interface FileUploadItem {
 }
 
 export interface FileUploadProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "onDrop"> {
-  onFilesAdded?: (files: File[]) => void;
+  onFilesAdded?: (
+    files: File[],
+    options?: { asGroup?: boolean; groupLabel?: string },
+  ) => void;
   onFileRemove?: (id: string) => void;
   sameIpOnly?: boolean;
   accept?: string;
@@ -30,7 +42,7 @@ export interface FileUploadProps extends Omit<React.HTMLAttributes<HTMLDivElemen
 /**
  * File Upload 2 (Watermelon UI)
  * Adapted to Filzo dark tonal surfaces with zero file-size caps,
- * any file type support, and custom file-type logos.
+ * any file type support, custom file-type logos, and a multi-file group staging bar.
  */
 export function FileUpload({
   onFilesAdded,
@@ -42,7 +54,21 @@ export function FileUpload({
   ...props
 }: FileUploadProps) {
   const [isDragging, setIsDragging] = useState(false);
+  const [stagedFiles, setStagedFiles] = useState<File[]>([]);
+  const [groupLabel, setGroupLabel] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const ingestFiles = useCallback(
+    (incoming: File[]) => {
+      if (incoming.length === 0) return;
+      if (incoming.length === 1 && stagedFiles.length === 0) {
+        onFilesAdded?.(incoming, { asGroup: false });
+        return;
+      }
+      setStagedFiles((prev) => [...prev, ...incoming]);
+    },
+    [onFilesAdded, stagedFiles.length],
+  );
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -63,23 +89,33 @@ export function FileUpload({
       setIsDragging(false);
 
       if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        onFilesAdded?.(Array.from(e.dataTransfer.files));
+        ingestFiles(Array.from(e.dataTransfer.files));
       }
     },
-    [onFilesAdded],
+    [ingestFiles],
   );
 
   const handleFileSelect = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       if (e.target.files && e.target.files.length > 0) {
-        onFilesAdded?.(Array.from(e.target.files));
+        ingestFiles(Array.from(e.target.files));
       }
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
     },
-    [onFilesAdded],
+    [ingestFiles],
   );
+
+  const sendStaged = (asGroup: boolean) => {
+    if (stagedFiles.length === 0) return;
+    onFilesAdded?.(stagedFiles, {
+      asGroup,
+      groupLabel: asGroup ? groupLabel.trim() || undefined : undefined,
+    });
+    setStagedFiles([]);
+    setGroupLabel("");
+  };
 
   return (
     <div className={cn("w-full space-y-3", className)} {...props}>
@@ -138,7 +174,10 @@ export function FileUpload({
               Choose files
             </Button>
 
-            <Badge variant={sameIpOnly ? "default" : "muted"} className="h-8 rounded-[10px] px-2.5 text-[11.5px]">
+            <Badge
+              variant={sameIpOnly ? "default" : "muted"}
+              className="h-8 rounded-[10px] px-2.5 text-[11.5px]"
+            >
               {sameIpOnly ? (
                 <>
                   <Lock className="size-3" /> Same IP
@@ -151,6 +190,79 @@ export function FileUpload({
             </Badge>
           </div>
         </CardContent>
+
+        {/* Staging bar when 2+ files are selected/dropped */}
+        {stagedFiles.length > 0 && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="filzo-panel mt-2 space-y-2.5 rounded-[12px] p-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[12.5px] font-semibold text-foreground">
+                <Layers className="size-3.5 text-primary" />
+                <span>{stagedFiles.length} files ready</span>
+                <span className="font-mono text-[11px] font-normal text-on-surface-subtle">
+                  {formatFileSize(stagedFiles.reduce((sum, f) => sum + f.size, 0))}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStagedFiles([]);
+                  setGroupLabel("");
+                }}
+                aria-label="Cancel staged files"
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-white/[0.08] hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {stagedFiles.slice(0, 6).map((f, idx) => (
+                <span
+                  key={`${f.name}-${idx}`}
+                  className="max-w-[160px] truncate rounded-full bg-surface-container px-2.5 py-0.5 text-[11px] text-on-surface-variant"
+                >
+                  {f.name}
+                </span>
+              ))}
+              {stagedFiles.length > 6 && (
+                <span className="rounded-full bg-surface-container px-2 py-0.5 font-mono text-[11px] text-on-surface-subtle">
+                  +{stagedFiles.length - 6} more
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                value={groupLabel}
+                maxLength={80}
+                onChange={(e) => setGroupLabel(e.target.value)}
+                placeholder={`Group name (optional, e.g. "${stagedFiles.length} files")`}
+                aria-label="Group name"
+                className="h-9 flex-1 rounded-[10px] bg-surface-container px-3 text-[13px] text-foreground placeholder:text-on-surface-subtle ring-1 ring-inset ring-border outline-none focus:ring-primary/45"
+              />
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => sendStaged(false)}
+                  className="filzo-surface-interactive inline-flex h-9 cursor-pointer items-center justify-center rounded-[10px] px-3 text-[12.5px] font-medium text-on-surface-variant"
+                >
+                  Send separately
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendStaged(true)}
+                  className="filzo-btn-primary inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] px-3.5 text-[12.5px] font-semibold"
+                >
+                  <Layers className="size-3.5" />
+                  Send as group
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {files.length > 0 && (
           <div className="mt-2 space-y-2 px-1.5 pb-1">

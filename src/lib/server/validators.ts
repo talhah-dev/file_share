@@ -79,6 +79,8 @@ export const createFileMetadataSchema = z.object({
   storageKey: z.string().trim().url("storageKey must be a valid Vercel Blob URL"),
   sameIpOnly: z.boolean().optional().default(false),
   roomCode: roomCodeSchema,
+  groupId: z.string().uuid().optional().nullable(),
+  groupLabel: z.string().trim().max(80).optional().nullable(),
 });
 
 export const searchQuerySchema = z.object({

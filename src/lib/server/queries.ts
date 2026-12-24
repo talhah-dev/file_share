@@ -96,6 +96,8 @@ export function serializeFileRow(row: SharedFileRow) {
     pinned: row.pinned,
     sameIpOnly: row.sameIpOnly,
     roomCode: row.roomCode ?? null,
+    groupId: row.groupId ?? null,
+    groupLabel: row.groupLabel ?? null,
     senderIp: row.senderIp,
     createdAt: row.createdAt.getTime(),
     expiresAt: row.expiresAt.getTime(),

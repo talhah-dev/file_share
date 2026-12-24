@@ -13,6 +13,10 @@ import { FilzoToolbar } from "@/components/filzo/filzo-toolbar";
 import { TextComposer } from "@/components/filzo/text-composer";
 import { TextItemCard } from "@/components/filzo/text-item-card";
 import { FileItemCard } from "@/components/filzo/file-item-card";
+import {
+  FileGroupCard,
+  type FileGroupEntry,
+} from "@/components/filzo/file-group-card";
 import { ItemPreviewDialog } from "@/components/filzo/item-preview-dialog";
 import { DeleteAllDialog } from "@/components/filzo/delete-all-dialog";
 import { QrCodeDialog } from "@/components/filzo/qr-code-dialog";
@@ -25,18 +29,29 @@ import {
   TextListSkeleton,
 } from "@/components/filzo/list-skeletons";
 import { GooeySearch } from "@/components/ui/gooey-search";
+import { useChatUnreadCount } from "@/hooks/use-chat-unread";
 import { useFilzoStore } from "@/hooks/use-filzo-store";
 import { useGlobalDropPaste } from "@/hooks/use-global-drop-paste";
 import { useNetworkLoader } from "@/lib/hooks/use-network-loader";
 import { useThemeMode } from "@/lib/hooks/use-theme-mode";
-import { buildShareLink, copyToClipboard, sharePayload } from "@/lib/filzo-utils";
+import {
+  buildShareLink,
+  copyFileToClipboard,
+  copyToClipboard,
+  sharePayload,
+} from "@/lib/filzo-utils";
 import { EASE_OUT } from "@/lib/ease";
 import type { PreviewTarget, SharedFileItem, SharedTextItem } from "@/types/filzo";
 
 const FOOTER_HEADING = ["Filzo"];
 
+type FileListEntry =
+  | { kind: "single"; id: string; item: SharedFileItem }
+  | FileGroupEntry;
+
 export function FilzoApp() {
   const store = useFilzoStore();
+  const { unreadCount, clearUnread } = useChatUnreadCount();
   const theme = useThemeMode();
   const { showLoader, isOffline } = useNetworkLoader(store.isRefreshing, 350);
 
@@ -140,9 +155,34 @@ export function FilzoApp() {
     store.showToast(ok ? "Copied" : "Copy failed", ok ? "success" : "destructive");
   };
 
-  const handleCopyFileLink = async (item: SharedFileItem) => {
-    const ok = await copyToClipboard(buildShareLink("file", item.id));
-    store.showToast(ok ? "Link copied" : "Copy failed", ok ? "success" : "destructive");
+  const handleCopyFileContent = async (item: SharedFileItem) => {
+    const result = await copyFileToClipboard(item);
+    if (!result.ok) {
+      store.showToast("Copy failed", "destructive");
+      return;
+    }
+    if (result.mode === "image") {
+      store.showToast("Image copied", "success");
+    } else if (result.mode === "text") {
+      store.showToast("Text copied", "success");
+    } else if (item.category === "pdf" || item.category === "doc" || item.category === "archive") {
+      store.showToast("Link copied (browser can't copy this file directly)", "default");
+    } else {
+      store.showToast("Link copied", "success");
+    }
+  };
+
+  const handleShareGroup = async (group: FileGroupEntry) => {
+    const result = await sharePayload(
+      group.label,
+      `${group.label} (${group.items.length} files)`,
+      buildShareLink("group", group.groupId),
+    );
+    if (result === "copied") store.showToast("Group link copied", "success");
+  };
+
+  const handleQrGroup = (group: FileGroupEntry) => {
+    if (group.items[0]) setQrTarget({ kind: "file", item: group.items[0] });
   };
 
   const handleShareText = async (item: SharedTextItem) => {
@@ -166,6 +206,48 @@ export function FilzoApp() {
     () => store.files.filter((f) => Boolean(f.previewUrl)),
     [store.files],
   );
+
+  // Collapse files sharing a groupId into a single FileGroupCard
+  const fileEntries = useMemo<FileListEntry[]>(() => {
+    const groups = new Map<string, SharedFileItem[]>();
+    const entries: FileListEntry[] = [];
+
+    for (const file of store.files) {
+      if (file.groupId) {
+        const list = groups.get(file.groupId) ?? [];
+        list.push(file);
+        groups.set(file.groupId, list);
+      }
+    }
+
+    const emittedGroups = new Set<string>();
+    for (const file of store.files) {
+      if (file.groupId) {
+        if (emittedGroups.has(file.groupId)) continue;
+        emittedGroups.add(file.groupId);
+        const items = groups.get(file.groupId) ?? [file];
+        if (items.length === 1) {
+          entries.push({ kind: "single", id: items[0].id, item: items[0] });
+        } else {
+          entries.push({
+            kind: "group",
+            id: `group:${file.groupId}`,
+            groupId: file.groupId,
+            label: items[0].groupLabel || `${items.length} files`,
+            items,
+            pinned: items.some((i) => i.pinned),
+            sameIpOnly: items.every((i) => i.sameIpOnly),
+            totalSize: items.reduce((sum, i) => sum + i.size, 0),
+            createdAt: Math.max(...items.map((i) => i.createdAt)),
+          });
+        }
+      } else {
+        entries.push({ kind: "single", id: file.id, item: file });
+      }
+    }
+
+    return entries;
+  }, [store.files]);
 
   // Keep preview modal synced when pinning/deleting from inside it,
   // while still supporting direct QR deep-links before the full list finishes loading.
@@ -236,6 +318,8 @@ export function FilzoApp() {
             roomCode={store.roomCode}
             onChangeRoom={store.setRoomCode}
             onToast={store.showToast}
+            unreadChatCount={unreadCount}
+            onOpenChat={clearUnread}
             userIp={store.userIp}
             isRefreshing={store.isRefreshing}
             onRefresh={store.refresh}
@@ -351,8 +435,8 @@ export function FilzoApp() {
                   <FileListSkeleton count={3} />
                 ) : (
                   (store.allFilesCount > 0 || store.searchQuery.trim().length > 0) && (
-                    <AnimatedLayout<SharedFileItem>
-                      items={store.files}
+                    <AnimatedLayout<FileListEntry>
+                      items={fileEntries}
                       view={store.viewMode}
                       onViewChange={store.setViewMode}
                       headerLeft={searchControl}
@@ -364,23 +448,46 @@ export function FilzoApp() {
                           No matching files.
                         </div>
                       }
-                      renderItem={(item, view, index) => (
-                        <FileItemCard
-                          item={item}
-                          view={view}
-                          index={index}
-                          now={store.now}
-                          highlighted={highlightedId === item.id}
-                          onCopyLink={handleCopyFileLink}
-                          onDownload={store.downloadFile}
-                          onTogglePin={store.togglePinFile}
-                          onShare={handleShareFile}
-                          onQrCode={(target) => setQrTarget({ kind: "file", item: target })}
-                          onDelete={store.deleteFile}
-                          onOpen={(target) => setPreviewTarget({ kind: "file", item: target })}
-                          onMenuOpenChange={handleMenuOpenChange}
-                        />
-                      )}
+                      renderItem={(entry, view, index) =>
+                        entry.kind === "group" ? (
+                          <FileGroupCard
+                            group={entry}
+                            view={view}
+                            index={index}
+                            now={store.now}
+                            highlightedId={highlightedId}
+                            onDownloadGroup={store.downloadFileGroup}
+                            onTogglePinGroup={store.togglePinFileGroup}
+                            onDeleteGroup={store.deleteFileGroup}
+                            onShareGroup={handleShareGroup}
+                            onQrGroup={handleQrGroup}
+                            onCopyFile={handleCopyFileContent}
+                            onDownloadFile={store.downloadFile}
+                            onTogglePinFile={store.togglePinFile}
+                            onShareFile={handleShareFile}
+                            onQrFile={(target) => setQrTarget({ kind: "file", item: target })}
+                            onDeleteFile={store.deleteFile}
+                            onOpenFile={(target) => setPreviewTarget({ kind: "file", item: target })}
+                            onMenuOpenChange={handleMenuOpenChange}
+                          />
+                        ) : (
+                          <FileItemCard
+                            item={entry.item}
+                            view={view}
+                            index={index}
+                            now={store.now}
+                            highlighted={highlightedId === entry.item.id}
+                            onCopyLink={handleCopyFileContent}
+                            onDownload={store.downloadFile}
+                            onTogglePin={store.togglePinFile}
+                            onShare={handleShareFile}
+                            onQrCode={(target) => setQrTarget({ kind: "file", item: target })}
+                            onDelete={store.deleteFile}
+                            onOpen={(target) => setPreviewTarget({ kind: "file", item: target })}
+                            onMenuOpenChange={handleMenuOpenChange}
+                          />
+                        )
+                      }
                     />
                   )
                 )}
@@ -412,7 +519,7 @@ export function FilzoApp() {
         }}
         onSelectFile={(file) => setPreviewTarget({ kind: "file", item: file })}
         onCopyText={handleCopyText}
-        onCopyFileLink={handleCopyFileLink}
+        onCopyFileLink={handleCopyFileContent}
         onDownloadFile={store.downloadFile}
         onTogglePinText={store.togglePinText}
         onTogglePinFile={store.togglePinFile}

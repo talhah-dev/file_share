@@ -130,6 +130,8 @@ function uploadFileViaServer(input: {
   file: File;
   sameIpOnly: boolean;
   roomCode?: string | null;
+  groupId?: string | null;
+  groupLabel?: string | null;
   onProgress?: (percentage: number) => void;
 }): Promise<ApiItemResponse<SharedFileItem>> {
   return new Promise((resolve, reject) => {
@@ -137,6 +139,8 @@ function uploadFileViaServer(input: {
     formData.append("file", input.file);
     formData.append("sameIpOnly", String(input.sameIpOnly));
     if (input.roomCode) formData.append("roomCode", input.roomCode);
+    if (input.groupId) formData.append("groupId", input.groupId);
+    if (input.groupLabel) formData.append("groupLabel", input.groupLabel);
 
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/files");
@@ -175,6 +179,8 @@ export async function uploadFileDirect(input: {
   file: File;
   sameIpOnly: boolean;
   roomCode?: string | null;
+  groupId?: string | null;
+  groupLabel?: string | null;
   onProgress?: (percentage: number) => void;
 }): Promise<ApiItemResponse<SharedFileItem>> {
   const safeName = input.file.name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "file";
@@ -199,6 +205,8 @@ export async function uploadFileDirect(input: {
         storageKey: blob.url,
         sameIpOnly: input.sameIpOnly,
         roomCode: input.roomCode ?? null,
+        groupId: input.groupId ?? null,
+        groupLabel: input.groupLabel ?? null,
       }),
     });
   } catch (directError) {
@@ -208,6 +216,20 @@ export async function uploadFileDirect(input: {
     }
     throw directError;
   }
+}
+
+export function patchFileGroup(groupId: string, input: { pinned?: boolean; groupLabel?: string }) {
+  return requestJson<{ ok: true; items: SharedFileItem[] }>(`/api/files/group/${groupId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteFileGroup(groupId: string) {
+  return requestJson<{ ok: true; groupId: string; deletedIds: string[] }>(
+    `/api/files/group/${groupId}`,
+    { method: "DELETE" },
+  );
 }
 
 export function patchFile(id: string, input: { pinned?: boolean; sameIpOnly?: boolean }) {

@@ -6,6 +6,7 @@ import { useMotionValue } from "motion/react";
 import {
   ArrowLeft,
   Check,
+  CheckCheck,
   CornerUpLeft,
   Globe,
   Loader2,
@@ -14,6 +15,7 @@ import {
   Pencil,
   Send,
   Shield,
+  SmilePlus,
   Trash2,
   X,
 } from "lucide-react";
@@ -43,6 +45,12 @@ import {
   type ChatScope,
   type GeoCoords,
 } from "@/lib/geo";
+import {
+  CHAT_REACTION_EMOJIS,
+  type ChatReactionEmoji,
+  type ChatReactionSummary,
+} from "@/lib/chat-reactions";
+import { markChatSeen } from "@/hooks/use-chat-unread";
 import { cn } from "@/lib/utils";
 
 const SENDER_ID_KEY = "filzo.chat.senderId";
@@ -61,6 +69,8 @@ export interface ChatMessageItem {
   replyToId?: string | null;
   replyToSender?: string | null;
   replyToPreview?: string | null;
+  reactions?: ChatReactionSummary[];
+  readByOthers?: boolean;
   createdAt: number;
   expiresAt: number;
 }
@@ -75,6 +85,7 @@ interface ChatListResponse {
   scope: ChatScope;
   items: ChatMessageItem[];
   typing?: TypingUser[];
+  onlineCount?: number;
   serverTime: number;
 }
 
@@ -254,6 +265,7 @@ export function ChatRoom() {
   const [nameDraft, setNameDraft] = useState("");
   const [draft, setDraft] = useState("");
   const [replyingTo, setReplyingTo] = useState<ChatMessageItem | null>(null);
+  const [openReactionId, setOpenReactionId] = useState<string | null>(null);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
@@ -656,6 +668,41 @@ export function ChatRoom() {
 
   const messages = useMemo(() => chatQuery.data?.items ?? [], [chatQuery.data]);
   const typingUsers = useMemo(() => chatQuery.data?.typing ?? [], [chatQuery.data]);
+  const onlineCount = chatQuery.data?.onlineCount ?? 1;
+
+  // Keep local unread tracker synced while inside /chat so the blinking dot stays cleared
+  useEffect(() => {
+    if (!chatQuery.data) return;
+    markChatSeen(chatQuery.data.serverTime || Date.now());
+  }, [chatQuery.data]);
+
+  const reactMutation = useMutation({
+    mutationFn: async (input: { messageId: string; emoji: ChatReactionEmoji }) => {
+      if (!identity) throw new Error("Missing identity");
+      const res = await fetch(`/api/chat/${input.messageId}/react`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          senderId: identity.senderId,
+          emoji: input.emoji,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to react");
+      return data as { ok: true; messageId: string; reactions: ChatReactionSummary[] };
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData<ChatListResponse>(chatQueryKey, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          items: old.items.map((m) =>
+            m.id === data.messageId ? { ...m, reactions: data.reactions } : m,
+          ),
+        };
+      });
+    },
+  });
 
   // Show the 3-mode room picker when first entering /chat
   if (!activeRoom) {
@@ -713,9 +760,12 @@ export function ChatRoom() {
                 {roomMeta.label}
               </span>
               <span
-                title="Live (auto-updates every 2s)"
-                className="size-2 shrink-0 rounded-full bg-emerald-500"
-              />
+                title={`${onlineCount} online in this room`}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-container px-2 py-0.5 font-mono text-[10.5px] font-medium text-on-surface-variant ring-1 ring-inset ring-border"
+              >
+                <span className="size-1.5 rounded-full bg-emerald-500" />
+                {onlineCount} online
+              </span>
             </button>
           </div>
 
@@ -860,17 +910,41 @@ export function ChatRoom() {
                             )}
                             <span aria-hidden="true">·</span>
                             <span className="font-mono">{formatClock(msg.createdAt)}</span>
+                            {isMine && (
+                              <span
+                                title={msg.readByOthers ? "Read" : "Sent"}
+                                aria-label={msg.readByOthers ? "Read" : "Sent"}
+                                className="inline-flex items-center"
+                              >
+                                {msg.readByOthers ? (
+                                  <CheckCheck className="size-3.5 text-primary" />
+                                ) : (
+                                  <Check className="size-3.5 text-on-surface-subtle" />
+                                )}
+                              </span>
+                            )}
                           </MessageHeader>
                         )}
 
                         <div
                           className={cn(
-                            "flex w-full items-center gap-1.5",
+                            "relative flex w-full items-center gap-1.5",
                             isMine ? "justify-end" : "justify-start",
                           )}
                         >
                           {isMine && (
                             <div className="flex shrink-0 items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenReactionId((curr) => (curr === msg.id ? null : msg.id))
+                                }
+                                aria-label="React to message"
+                                title="React"
+                                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-60 transition-opacity hover:bg-white/[0.08] hover:text-foreground focus-visible:opacity-100 sm:opacity-0 sm:group-hover/message:opacity-100"
+                              >
+                                <SmilePlus className="size-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -879,7 +953,7 @@ export function ChatRoom() {
                                 }}
                                 aria-label="Reply to message"
                                 title="Reply"
-                                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-white/[0.08] hover:text-foreground focus-visible:opacity-100 group-hover/message:opacity-100"
+                                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-60 transition-opacity hover:bg-white/[0.08] hover:text-foreground focus-visible:opacity-100 sm:opacity-0 sm:group-hover/message:opacity-100"
                               >
                                 <CornerUpLeft className="size-3.5" />
                               </button>
@@ -893,7 +967,7 @@ export function ChatRoom() {
                                   "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-opacity focus-visible:opacity-100",
                                   isDeleting
                                     ? "cursor-not-allowed opacity-100"
-                                    : "cursor-pointer opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/message:opacity-100",
+                                    : "cursor-pointer opacity-60 hover:bg-destructive/15 hover:text-destructive sm:opacity-0 sm:group-hover/message:opacity-100",
                                 )}
                               >
                                 {isDeleting ? (
@@ -944,20 +1018,87 @@ export function ChatRoom() {
                           </MessageBubble>
 
                           {!isMine && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReplyingTo(msg);
-                                textareaRef.current?.focus();
-                              }}
-                              aria-label="Reply to message"
-                              title="Reply"
-                              className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-white/[0.08] hover:text-foreground focus-visible:opacity-100 group-hover/message:opacity-100"
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReplyingTo(msg);
+                                  textareaRef.current?.focus();
+                                }}
+                                aria-label="Reply to message"
+                                title="Reply"
+                                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-60 transition-opacity hover:bg-white/[0.08] hover:text-foreground focus-visible:opacity-100 sm:opacity-0 sm:group-hover/message:opacity-100"
+                              >
+                                <CornerUpLeft className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenReactionId((curr) => (curr === msg.id ? null : msg.id))
+                                }
+                                aria-label="React to message"
+                                title="React"
+                                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-60 transition-opacity hover:bg-white/[0.08] hover:text-foreground focus-visible:opacity-100 sm:opacity-0 sm:group-hover/message:opacity-100"
+                              >
+                                <SmilePlus className="size-3.5" />
+                              </button>
+                            </div>
+                          )}
+
+                          {openReactionId === msg.id && (
+                            <div
+                              className={cn(
+                                "filzo-panel absolute -top-10 z-30 flex items-center gap-0.5 rounded-full px-1.5 py-1",
+                                isMine ? "right-0" : "left-0",
+                              )}
                             >
-                              <CornerUpLeft className="size-3.5" />
-                            </button>
+                              {CHAT_REACTION_EMOJIS.map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenReactionId(null);
+                                    reactMutation.mutate({ messageId: msg.id, emoji });
+                                  }}
+                                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-[15px] transition-transform hover:scale-115 hover:bg-white/[0.08]"
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
                           )}
                         </div>
+
+                        {msg.reactions && msg.reactions.length > 0 && (
+                          <div
+                            className={cn(
+                              "mt-1 flex flex-wrap gap-1",
+                              isMine ? "justify-end" : "justify-start",
+                            )}
+                          >
+                            {msg.reactions.map((rx) => (
+                              <button
+                                key={rx.emoji}
+                                type="button"
+                                onClick={() =>
+                                  reactMutation.mutate({
+                                    messageId: msg.id,
+                                    emoji: rx.emoji as ChatReactionEmoji,
+                                  })
+                                }
+                                className={cn(
+                                  "inline-flex h-6 cursor-pointer items-center gap-1 rounded-full px-2 text-[11.5px] font-medium transition-colors",
+                                  rx.reactedByMe
+                                    ? "bg-primary/20 text-[#7c3aed] ring-1 ring-inset ring-primary/40 dark:text-[#e4cdff]"
+                                    : "bg-surface-container text-on-surface-variant ring-1 ring-inset ring-border hover:bg-surface-container-hover",
+                                )}
+                              >
+                                <span>{rx.emoji}</span>
+                                <span className="font-mono text-[10.5px]">{rx.count}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </MessageContent>
                     </Message>
                   </React.Fragment>

@@ -7,9 +7,12 @@ interface TypingEntry {
 }
 
 const TYPING_TTL_MS = 3500;
-const rooms = new Map<string, Map<string, TypingEntry>>();
+const PRESENCE_TTL_MS = 10_000;
 
-function getRoomKey(
+const typingRooms = new Map<string, Map<string, TypingEntry>>();
+const presenceRooms = new Map<string, Map<string, number>>();
+
+export function getChatRoomKey(
   scope: ChatScope,
   clientIp: string,
   roomId?: string | null,
@@ -27,18 +30,18 @@ export function setTypingStatus(params: {
   senderName: string;
   isTyping: boolean;
 }): void {
-  const key = getRoomKey(params.scope, params.clientIp, params.roomId);
-  let room = rooms.get(key);
+  const key = getChatRoomKey(params.scope, params.clientIp, params.roomId);
+  let room = typingRooms.get(key);
 
   if (!params.isTyping) {
     room?.delete(params.senderId);
-    if (room && room.size === 0) rooms.delete(key);
+    if (room && room.size === 0) typingRooms.delete(key);
     return;
   }
 
   if (!room) {
     room = new Map();
-    rooms.set(key, room);
+    typingRooms.set(key, room);
   }
 
   room.set(params.senderId, {
@@ -54,8 +57,8 @@ export function getActiveTypers(params: {
   roomId?: string | null;
   excludeSenderId?: string | null;
 }): { senderId: string; senderName: string }[] {
-  const key = getRoomKey(params.scope, params.clientIp, params.roomId);
-  const room = rooms.get(key);
+  const key = getChatRoomKey(params.scope, params.clientIp, params.roomId);
+  const room = typingRooms.get(key);
   if (!room) return [];
 
   const now = Date.now();
@@ -70,6 +73,30 @@ export function getActiveTypers(params: {
     active.push({ senderId: entry.senderId, senderName: entry.senderName });
   }
 
-  if (room.size === 0) rooms.delete(key);
+  if (room.size === 0) typingRooms.delete(key);
   return active;
+}
+
+export function recordPresence(params: {
+  scope: ChatScope;
+  clientIp: string;
+  roomId?: string | null;
+  senderId?: string | null;
+}): number {
+  const key = getChatRoomKey(params.scope, params.clientIp, params.roomId);
+  const now = Date.now();
+  let room = presenceRooms.get(key);
+  if (!room) {
+    room = new Map();
+    presenceRooms.set(key, room);
+  }
+
+  const memberId = params.senderId?.trim() || `anon:${params.clientIp}`;
+  room.set(memberId, now + PRESENCE_TTL_MS);
+
+  for (const [id, expiresAt] of room.entries()) {
+    if (expiresAt <= now) room.delete(id);
+  }
+
+  return Math.max(1, room.size);
 }

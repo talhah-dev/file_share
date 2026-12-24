@@ -1,4 +1,4 @@
-import type { FileCategory } from "@/types/filzo";
+import type { FileCategory, SharedFileItem } from "@/types/filzo";
 
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -112,9 +112,106 @@ export function formatExpiry(expiresAt: number, now: number | null): string {
   return `${days}d left`;
 }
 
-export function buildShareLink(kind: "text" | "file", id: string): string {
+export function buildShareLink(kind: "text" | "file" | "group", id: string): string {
   if (typeof window === "undefined") return `https://filzo.app/${kind}/${id}`;
   return `${window.location.origin}/#${kind}-${id}`;
+}
+
+export function getFileCopyLabel(item: SharedFileItem): string {
+  if (item.category === "image") return "Copy image";
+  if (item.category === "code" || item.extension === "txt" || item.extension === "csv") {
+    return "Copy text";
+  }
+  return "Copy link";
+}
+
+function imageBlobToPngBlob(blob: Blob): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error("Canvas unavailable"));
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        canvas.toBlob(
+          (png) => {
+            URL.revokeObjectURL(objectUrl);
+            if (png) resolve(png);
+            else reject(new Error("PNG conversion failed"));
+          },
+          "image/png",
+        );
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("Image decode failed"));
+    };
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Copies the actual image pixels (for images) or text content (for code/text files)
+ * to the OS clipboard using a same-origin `?proxy=1` fetch.
+ * Falls back honestly to copying the share link for PDFs/binaries that browsers
+ * do not permit web pages to place directly on the OS file clipboard.
+ */
+export async function copyFileToClipboard(
+  item: SharedFileItem,
+): Promise<{ ok: boolean; mode: "image" | "text" | "link" }> {
+  const proxyUrl = `/api/files/${item.id}/download?proxy=1`;
+
+  if (
+    item.category === "image" &&
+    typeof ClipboardItem !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    navigator.clipboard?.write
+  ) {
+    try {
+      const res = await fetch(proxyUrl);
+      if (res.ok) {
+        const rawBlob = await res.blob();
+        const pngBlob =
+          rawBlob.type === "image/png" ? rawBlob : await imageBlobToPngBlob(rawBlob);
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+        return { ok: true, mode: "image" };
+      }
+    } catch {
+      // Fall back to link copy below
+    }
+  }
+
+  if (
+    item.category === "code" ||
+    item.extension === "txt" ||
+    item.extension === "csv"
+  ) {
+    try {
+      const res = await fetch(proxyUrl);
+      if (res.ok) {
+        const text = await res.text();
+        const ok = await copyToClipboard(text);
+        if (ok) return { ok: true, mode: "text" };
+      }
+    } catch {
+      // Fall back to link copy below
+    }
+  }
+
+  const ok = await copyToClipboard(buildShareLink("file", item.id));
+  return { ok, mode: "link" };
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

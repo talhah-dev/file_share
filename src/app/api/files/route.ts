@@ -9,7 +9,7 @@ import {
   uploadFileToBlob,
 } from "@/lib/server/blob";
 import { fileVisibilityWhere, serializeFileRow } from "@/lib/server/queries";
-import { getClientIp, getExpiresAt, jsonError } from "@/lib/server/request";
+import { getClientIp, getExpiresAt, isUuid, jsonError } from "@/lib/server/request";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import {
   createFileMetadataSchema,
@@ -107,6 +107,10 @@ export async function POST(request: Request) {
       const sameIpRaw = formData.get("sameIpOnly");
       const sameIpOnly = sameIpRaw === "true" || sameIpRaw === "1";
       const roomCode = normalizeRoomCode(String(formData.get("roomCode") ?? ""));
+      const groupIdRaw = String(formData.get("groupId") ?? "").trim();
+      const groupId = groupIdRaw && isUuid(groupIdRaw) ? groupIdRaw : null;
+      const groupLabelRaw = String(formData.get("groupLabel") ?? "").trim();
+      const groupLabel = groupLabelRaw ? groupLabelRaw.slice(0, 80) : null;
 
       const uploaded = await uploadFileToBlob(entry);
       const extension = getFileExtension(entry.name);
@@ -123,6 +127,8 @@ export async function POST(request: Request) {
           storageKey: uploaded.url,
           sameIpOnly,
           roomCode,
+          groupId,
+          groupLabel,
           senderIp: clientIp,
           expiresAt,
         })
@@ -161,6 +167,8 @@ export async function POST(request: Request) {
         storageKey: parsed.data.storageKey,
         sameIpOnly: parsed.data.sameIpOnly,
         roomCode: parsed.data.roomCode,
+        groupId: parsed.data.groupId ?? null,
+        groupLabel: parsed.data.groupLabel ? parsed.data.groupLabel.slice(0, 80) : null,
         senderIp: clientIp,
         expiresAt,
       })

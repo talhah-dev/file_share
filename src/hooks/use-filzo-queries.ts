@@ -6,10 +6,12 @@ import {
   clearTexts,
   createText,
   deleteFile,
+  deleteFileGroup,
   deleteText,
   fetchFiles,
   fetchTexts,
   patchFile,
+  patchFileGroup,
   patchText,
   searchFilzo,
   triggerCleanup,
@@ -245,6 +247,51 @@ export function useDeleteFileMutation() {
           const next = old.items.filter((item) => item.id !== res.id);
           if (next.length === old.items.length) return old;
           return { ...old, items: next, total: Math.max(0, old.total - 1) };
+        },
+      );
+    },
+  });
+}
+
+export function usePatchFileGroupMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ groupId, ...input }: { groupId: string; pinned?: boolean; groupLabel?: string }) =>
+      patchFileGroup(groupId, input),
+    onSuccess: (res) => {
+      const byId = new Map(res.items.map((item) => [item.id, item]));
+      queryClient.setQueriesData<ApiListResponse<SharedFileItem>>(
+        { queryKey: filzoQueryKeys.files() },
+        (old) => {
+          if (!old) return old;
+          let changed = false;
+          const next = old.items.map((item) => {
+            const updated = byId.get(item.id);
+            if (!updated) return item;
+            changed = true;
+            return updated;
+          });
+          if (!changed) return old;
+          return { ...old, items: sortByPinnedAndDate(next) };
+        },
+      );
+    },
+  });
+}
+
+export function useDeleteFileGroupMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: deleteFileGroup,
+    onSuccess: (res) => {
+      const removed = new Set(res.deletedIds);
+      queryClient.setQueriesData<ApiListResponse<SharedFileItem>>(
+        { queryKey: filzoQueryKeys.files() },
+        (old) => {
+          if (!old) return old;
+          const next = old.items.filter((item) => !removed.has(item.id));
+          if (next.length === old.items.length) return old;
+          return { ...old, items: next, total: Math.max(0, next.length) };
         },
       );
     },

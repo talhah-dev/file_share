@@ -5,7 +5,11 @@ import { Pin, Shield } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { FileTypeIcon } from "@/components/filzo/file-type-icon";
 import { ItemActions } from "@/components/filzo/item-actions";
-import { formatFileSize, formatRelativeTime } from "@/lib/filzo-utils";
+import {
+  formatFileSize,
+  formatRelativeTime,
+  getFileCopyLabel,
+} from "@/lib/filzo-utils";
 import { cn } from "@/lib/utils";
 import type { SharedFileItem, ViewMode } from "@/types/filzo";
 
@@ -128,7 +132,7 @@ export function FileItemCard({
           <ItemActions
             pinned={item.pinned}
             side={menuSide}
-            copyLabel="Copy link"
+            copyLabel={getFileCopyLabel(item)}
             onCopy={() => onCopyLink(item)}
             onDownload={() => onDownload(item)}
             onTogglePin={() => onTogglePin(item.id)}
