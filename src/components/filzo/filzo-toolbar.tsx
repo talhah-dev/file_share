@@ -66,7 +66,7 @@ export function FilzoToolbar({
     () => [
       {
         id: "same-ip",
-        ariaLabel: onlySameIp ? "Only same IP: on" : "Only same IP: off",
+        ariaLabel: onlySameIp ? "Same IP: on" : "Same IP: off",
         icon: onlySameIp ? (
           <Shield className="size-3.5 text-primary" />
         ) : (
@@ -81,7 +81,7 @@ export function FilzoToolbar({
                   : "text-on-surface-variant",
               )}
             >
-              Only same IP
+              Same IP
             </span>
             <span
               data-checked={onlySameIp}
@@ -96,7 +96,8 @@ export function FilzoToolbar({
       },
       {
         id: "refresh",
-        label: "Refresh",
+        ariaLabel: "Refresh",
+        label: <span className="hidden sm:inline">Refresh</span>,
         disabled: isRefreshing,
         icon: (
           <RefreshCw
