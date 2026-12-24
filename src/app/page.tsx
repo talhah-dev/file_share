@@ -8,7 +8,7 @@ import { ThemeToggler } from "@/components/ui/theme-toggler";
 export default function Home() {
   return (
     <>
-      <div className="absolute right-4 top-4 z-30 flex items-center gap-2 sm:fixed sm:right-6 sm:top-5">
+      <div className="absolute right-4 top-4 z-30 flex items-center gap-2 sm:right-6 sm:top-5">
         <Link
           href="/chat"
           aria-label="Open global chat"
