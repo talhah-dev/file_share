@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMotionValue } from "motion/react";
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   Check,
   CheckCheck,
   CornerUpLeft,
@@ -86,6 +88,7 @@ interface ChatListResponse {
   items: ChatMessageItem[];
   typing?: TypingUser[];
   onlineCount?: number;
+  viewerId?: string;
   serverTime: number;
 }
 
@@ -267,7 +270,9 @@ export function ChatRoom() {
   const [replyingTo, setReplyingTo] = useState<ChatMessageItem | null>(null);
   const [openReactionId, setOpenReactionId] = useState<string | null>(null);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [notifyEnabled, setNotifyEnabled] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const lastNotifiedMsgIdRef = useRef<string | null>(null);
   const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
   const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
 
@@ -669,6 +674,64 @@ export function ChatRoom() {
   const messages = useMemo(() => chatQuery.data?.items ?? [], [chatQuery.data]);
   const typingUsers = useMemo(() => chatQuery.data?.typing ?? [], [chatQuery.data]);
   const onlineCount = chatQuery.data?.onlineCount ?? 1;
+  const effectiveSenderId = chatQuery.data?.viewerId ?? identity?.senderId ?? "";
+
+  // Optional opt-in browser notification when a new message arrives while tab is hidden
+  useEffect(() => {
+    if (!notifyEnabled || messages.length === 0) return;
+    const latest = messages[messages.length - 1];
+    if (!latest) return;
+    if (lastNotifiedMsgIdRef.current === null) {
+      lastNotifiedMsgIdRef.current = latest.id;
+      return;
+    }
+    if (latest.id === lastNotifiedMsgIdRef.current) return;
+    lastNotifiedMsgIdRef.current = latest.id;
+
+    if (
+      latest.senderId !== effectiveSenderId &&
+      typeof document !== "undefined" &&
+      document.visibilityState === "hidden" &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted"
+    ) {
+      try {
+        new Notification(latest.senderName || "Filzo Chat", {
+          body: latest.kind === "voice" ? "Sent a voice note" : latest.content.slice(0, 120),
+          icon: "/icon.svg",
+        });
+      } catch {
+        // Ignore notification errors on unsupported mobile browsers
+      }
+    }
+  }, [notifyEnabled, messages, effectiveSenderId]);
+
+  const toggleNotifications = async () => {
+    if (notifyEnabled) {
+      setNotifyEnabled(false);
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      setErrorMsg("Browser notifications are not supported on this device.");
+      return;
+    }
+    try {
+      const perm =
+        Notification.permission === "granted"
+          ? "granted"
+          : await Notification.requestPermission();
+      if (perm === "granted") {
+        setNotifyEnabled(true);
+        if (messages.length > 0) {
+          lastNotifiedMsgIdRef.current = messages[messages.length - 1].id;
+        }
+      } else {
+        setErrorMsg("Notifications blocked in browser settings.");
+      }
+    } catch {
+      setErrorMsg("Could not enable notifications.");
+    }
+  };
 
   // Keep local unread tracker synced while inside /chat so the blinking dot stays cleared
   useEffect(() => {
@@ -811,6 +874,19 @@ export function ChatRoom() {
                 </button>
               ))}
 
+            <button
+              type="button"
+              onClick={toggleNotifications}
+              aria-label={notifyEnabled ? "Disable notifications" : "Enable notifications"}
+              title={notifyEnabled ? "Notifications on" : "Enable notifications"}
+              className={cn(
+                "filzo-surface-interactive inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full",
+                notifyEnabled ? "text-primary" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {notifyEnabled ? <Bell className="size-4" /> : <BellOff className="size-4" />}
+            </button>
+
             <ThemeToggler defaultTheme="dark" />
           </div>
         </div>
@@ -858,7 +934,7 @@ export function ChatRoom() {
           >
             <MessageGroup spacing="compact">
               {messages.map((msg, i) => {
-                const isMine = Boolean(identity && msg.senderId === identity.senderId);
+                const isMine = Boolean(effectiveSenderId && msg.senderId === effectiveSenderId);
                 const isDeleting = deletingIds.has(msg.id);
                 const prev = messages[i - 1];
                 const next = messages[i + 1];
@@ -1157,10 +1233,10 @@ export function ChatRoom() {
           </p>
         )}
 
-        {/* Composer bar with VoiceNote morphing cleanly across it when recording */}
+        {/* Composer bar with VoiceNote morphing cleanly across it when recording + iPhone safe-area padding */}
         <form
           onSubmit={handleSendText}
-          className="relative flex items-end gap-2 border-t border-border p-2.5 sm:p-3"
+          className="relative flex items-end gap-2 border-t border-border px-2.5 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:p-3"
         >
           {!isRecordingVoice && (
             <textarea

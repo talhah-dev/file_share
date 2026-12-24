@@ -33,12 +33,16 @@ import {
 import { BlobConfigError, deleteBlobUrls, uploadFileToBlob } from "@/lib/server/blob";
 import { hasRoomAccess } from "@/lib/server/chat-rooms";
 import {
-  getActiveTypers,
+  attachChatSessionCookie,
+  resolveOrCreateChatSenderId,
+} from "@/lib/server/chat-session";
+import {
+  getActiveTypersAsync,
   getChatRoomKey,
-  recordPresence,
+  recordPresenceAsync,
   setTypingStatus,
 } from "@/lib/server/chat-typing";
-import { checkRateLimit } from "@/lib/server/rate-limit";
+import { checkRateLimitAsync } from "@/lib/server/rate-limit";
 import { getChatExpiresAt, getClientIp, isUuid, jsonError } from "@/lib/server/request";
 
 let lastChatPruneMs = 0;
@@ -197,11 +201,12 @@ export async function GET(request: Request) {
       .orderBy(asc(chatMessages.createdAt))
       .limit(limit);
 
-    const viewerSenderId = url.searchParams.get("senderId")?.trim() || null;
+    const session = resolveOrCreateChatSenderId(request);
+    const viewerSenderId = session.senderId;
     const roomKey = getChatRoomKey(scope, clientIp, scope === "private" ? roomIdParam : null);
 
-    // Record presence heartbeat (reuses the 2s poll, zero extra requests)
-    const onlineCount = recordPresence({
+    // Record presence heartbeat (reuses the 2s poll, zero extra requests; Redis-ready)
+    const onlineCount = await recordPresenceAsync({
       scope,
       clientIp,
       roomId: scope === "private" ? roomIdParam : null,
@@ -303,21 +308,26 @@ export async function GET(request: Request) {
       );
     });
 
-    const typing = getActiveTypers({
+    const typing = await getActiveTypersAsync({
       scope,
       clientIp,
       roomId: scope === "private" ? roomIdParam : null,
       excludeSenderId: viewerSenderId,
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       ok: true,
       scope,
       items,
       typing,
       onlineCount,
+      viewerId: viewerSenderId,
       serverTime: now.getTime(),
     });
+    if (session.isNew) {
+      attachChatSessionCookie(response, session.senderId);
+    }
+    return response;
   } catch (error) {
     console.error("[GET /api/chat]", error);
     return jsonError("Failed to load chat messages", 500);
@@ -329,7 +339,7 @@ export async function POST(request: Request) {
     const contentType = request.headers.get("content-type") ?? "";
     const db = getDb();
     const clientIp = getClientIp(request);
-    const limited = checkRateLimit({
+    const limited = await checkRateLimitAsync({
       bucket: "chat:post",
       key: clientIp,
       limit: 40,
@@ -337,6 +347,7 @@ export async function POST(request: Request) {
     });
     if (limited) return limited;
 
+    const session = resolveOrCreateChatSenderId(request);
     const expiresAt = getChatExpiresAt();
 
     // 1. Voice note upload via multipart/form-data -> Vercel Blob
@@ -390,7 +401,7 @@ export async function POST(request: Request) {
       const [created] = await db
         .insert(chatMessages)
         .values({
-          senderId,
+          senderId: session.senderId,
           senderName,
           kind: "voice",
           content: "Voice note",
@@ -405,10 +416,12 @@ export async function POST(request: Request) {
         })
         .returning();
 
-      return NextResponse.json(
+      const voiceRes = NextResponse.json(
         { ok: true, item: serializeChatRow(created, scope === "nearby" ? 0 : null) },
         { status: 201 },
       );
+      if (session.isNew) attachChatSessionCookie(voiceRes, session.senderId);
+      return voiceRes;
     }
 
     // 2. Text message via JSON
@@ -454,7 +467,7 @@ export async function POST(request: Request) {
     const [created] = await db
       .insert(chatMessages)
       .values({
-        senderId: parsed.data.senderId,
+        senderId: session.senderId,
         senderName: parsed.data.senderName,
         kind: "text",
         content: parsed.data.content,
@@ -475,15 +488,17 @@ export async function POST(request: Request) {
       scope,
       clientIp,
       roomId,
-      senderId: parsed.data.senderId,
+      senderId: session.senderId,
       senderName: parsed.data.senderName,
       isTyping: false,
     });
 
-    return NextResponse.json(
+    const textRes = NextResponse.json(
       { ok: true, item: serializeChatRow(created, scope === "nearby" ? 0 : null) },
       { status: 201 },
     );
+    if (session.isNew) attachChatSessionCookie(textRes, session.senderId);
+    return textRes;
   } catch (error) {
     if (error instanceof BlobConfigError) {
       return jsonError(error.message, 503);

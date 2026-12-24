@@ -1,3 +1,4 @@
+import { isRedisConfigured, redisPipeline } from "@/lib/server/redis";
 import { jsonError } from "@/lib/server/request";
 
 interface Bucket {
@@ -17,19 +18,25 @@ function pruneExpired(now: number) {
 }
 
 export interface RateLimitOptions {
-  /** Logical namespace, e.g. "texts:post" or "chat:post" */
   bucket: string;
-  /** Caller identifier (usually client IP) */
   key: string;
-  /** Max allowed requests within `windowMs` */
   limit: number;
-  /** Window duration in milliseconds */
   windowMs: number;
 }
 
+function buildLimitResponse(limit: number, retryAfterSec: number) {
+  const response = jsonError(
+    `Too many requests. Try again in ${retryAfterSec}s.`,
+    429,
+  );
+  response.headers.set("Retry-After", String(retryAfterSec));
+  response.headers.set("X-RateLimit-Limit", String(limit));
+  response.headers.set("X-RateLimit-Remaining", "0");
+  return response;
+}
+
 /**
- * Lightweight fixed-window per-IP rate limiter.
- * Returns a 429 NextResponse when exceeded, or `null` if allowed.
+ * Synchronous in-memory fixed-window limiter.
  */
 export function checkRateLimit({
   bucket,
@@ -50,16 +57,44 @@ export function checkRateLimit({
 
   if (current.count >= limit) {
     const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
-    const response = jsonError(
-      `Too many requests. Try again in ${retryAfterSec}s.`,
-      429,
-    );
-    response.headers.set("Retry-After", String(retryAfterSec));
-    response.headers.set("X-RateLimit-Limit", String(limit));
-    response.headers.set("X-RateLimit-Remaining", "0");
-    return response;
+    return buildLimitResponse(limit, retryAfterSec);
   }
 
   current.count += 1;
+  return null;
+}
+
+/**
+ * Redis-backed distributed rate limiter when Upstash Redis env vars are set;
+ * seamlessly falls back to in-memory limiting otherwise.
+ */
+export async function checkRateLimitAsync(options: RateLimitOptions) {
+  if (!isRedisConfigured()) {
+    return checkRateLimit(options);
+  }
+
+  const redisKey = `rl:${options.bucket}:${options.key}`;
+  const res = await redisPipeline<number>([
+    ["INCR", redisKey],
+    ["PTTL", redisKey],
+  ]);
+
+  if (!res) {
+    return checkRateLimit(options);
+  }
+
+  const count = Number(res[0] ?? 1);
+  let pttl = Number(res[1] ?? -1);
+
+  if (count === 1 || pttl < 0) {
+    await redisPipeline([["PEXPIRE", redisKey, options.windowMs]]);
+    pttl = options.windowMs;
+  }
+
+  if (count > options.limit) {
+    const retryAfterSec = Math.max(1, Math.ceil(pttl / 1000));
+    return buildLimitResponse(options.limit, retryAfterSec);
+  }
+
   return null;
 }

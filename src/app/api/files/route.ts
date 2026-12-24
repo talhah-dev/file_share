@@ -11,7 +11,7 @@ import {
 import { hasRoomAccess } from "@/lib/server/chat-rooms";
 import { fileVisibilityWhere, serializeFileRow } from "@/lib/server/queries";
 import { getClientIp, getExpiresAt, isUuid, jsonError } from "@/lib/server/request";
-import { checkRateLimit } from "@/lib/server/rate-limit";
+import { checkRateLimitAsync } from "@/lib/server/rate-limit";
 import {
   createFileMetadataSchema,
   listFilesQuerySchema,
@@ -88,7 +88,7 @@ export async function POST(request: Request) {
   try {
     const contentType = request.headers.get("content-type") ?? "";
     const clientIp = getClientIp(request);
-    const limited = checkRateLimit({
+    const limited = await checkRateLimitAsync({
       bucket: "files:post",
       key: clientIp,
       limit: 20,

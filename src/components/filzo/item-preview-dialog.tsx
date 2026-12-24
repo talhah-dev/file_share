@@ -205,8 +205,8 @@ export function ItemPreviewDialog({
         onClose();
       }}
       className={cn(
-        "filzo-dialog m-auto rounded-[18px] bg-popover p-0 text-foreground ring-1 ring-inset ring-border-strong backdrop:bg-[#09080b]/60",
-        isWidePreview ? "w-[min(94vw,780px)]" : "w-[min(94vw,640px)]",
+        "filzo-dialog m-0 mt-auto w-full max-h-[90dvh] rounded-t-[20px] rounded-b-none bg-popover p-0 text-foreground ring-1 ring-inset ring-border-strong backdrop:bg-[#09080b]/60 sm:m-auto sm:rounded-[18px]",
+        isWidePreview ? "sm:w-[min(94vw,780px)]" : "sm:w-[min(94vw,640px)]",
       )}
     >
       {target && item && (

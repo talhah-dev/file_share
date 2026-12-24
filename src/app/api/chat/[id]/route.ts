@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { chatMessages } from "@/db/schema";
 import { deleteBlobUrls } from "@/lib/server/blob";
+import { getVerifiedChatSenderId } from "@/lib/server/chat-session";
 import { isUuid, jsonError } from "@/lib/server/request";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -12,13 +13,18 @@ export async function DELETE(request: Request, context: RouteContext) {
     const { id } = await context.params;
     if (!isUuid(id)) return jsonError("Invalid message ID", 400);
 
-    const senderId = request.headers.get("x-sender-id")?.trim() ?? "";
-    if (!senderId) return jsonError("Missing sender identity", 400);
+    // Strictly verify sender identity from HMAC-signed httpOnly cookie (no header spoofing).
+    const verifiedSenderId = getVerifiedChatSenderId(request);
+    if (!verifiedSenderId) {
+      return jsonError("Missing or invalid chat session", 401);
+    }
 
     const db = getDb();
     const [deleted] = await db
       .delete(chatMessages)
-      .where(and(eq(chatMessages.id, id), eq(chatMessages.senderId, senderId)))
+      .where(
+        and(eq(chatMessages.id, id), eq(chatMessages.senderId, verifiedSenderId)),
+      )
       .returning({ id: chatMessages.id, audioUrl: chatMessages.audioUrl });
 
     if (!deleted) return jsonError("Message not found", 404);

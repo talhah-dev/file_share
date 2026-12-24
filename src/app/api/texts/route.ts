@@ -4,7 +4,7 @@ import { getDb } from "@/db";
 import { sharedTexts } from "@/db/schema";
 import { hasRoomAccess } from "@/lib/server/chat-rooms";
 import { getClientIp, getExpiresAt, jsonError } from "@/lib/server/request";
-import { checkRateLimit } from "@/lib/server/rate-limit";
+import { checkRateLimitAsync } from "@/lib/server/rate-limit";
 import { serializeTextRow, textVisibilityWhere } from "@/lib/server/queries";
 import {
   createTextSchema,
@@ -72,7 +72,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const clientIp = getClientIp(request);
-    const limited = checkRateLimit({
+    const limited = await checkRateLimitAsync({
       bucket: "texts:post",
       key: clientIp,
       limit: 30,
