@@ -20,6 +20,7 @@ export async function GET(request: Request) {
       q: url.searchParams.get("q") ?? undefined,
       type: url.searchParams.get("type") ?? undefined,
       scope: url.searchParams.get("scope") ?? undefined,
+      room: url.searchParams.get("room") ?? undefined,
       limit: url.searchParams.get("limit") ?? undefined,
     });
 
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
       return jsonError("Invalid search parameters", 400, parsed.error.flatten());
     }
 
-    const { q, type, scope, limit } = parsed.data;
+    const { q, type, scope, room, limit } = parsed.data;
     const clientIp = getClientIp(request);
     const db = getDb();
     const pattern = `%${q}%`;
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
         : db
             .select()
             .from(sharedTexts)
-            .where(and(textVisibilityWhere(clientIp, scope), ilike(sharedTexts.content, pattern)))
+            .where(and(textVisibilityWhere(clientIp, scope, room), ilike(sharedTexts.content, pattern)))
             .orderBy(desc(sharedTexts.pinned), desc(sharedTexts.createdAt))
             .limit(limit),
       type === "text"
@@ -48,7 +49,7 @@ export async function GET(request: Request) {
             .from(sharedFiles)
             .where(
               and(
-                fileVisibilityWhere(clientIp, scope),
+                fileVisibilityWhere(clientIp, scope, room),
                 or(
                   ilike(sharedFiles.name, pattern),
                   ilike(sharedFiles.extension, pattern),

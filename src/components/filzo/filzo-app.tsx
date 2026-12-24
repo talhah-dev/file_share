@@ -17,6 +17,7 @@ import { ItemPreviewDialog } from "@/components/filzo/item-preview-dialog";
 import { DeleteAllDialog } from "@/components/filzo/delete-all-dialog";
 import { QrCodeDialog } from "@/components/filzo/qr-code-dialog";
 import { FullScreenDropOverlay } from "@/components/filzo/full-screen-drop-overlay";
+import { OfflineBanner } from "@/components/filzo/offline-banner";
 import { FilzoToast } from "@/components/filzo/filzo-toast";
 import {
   FileListSkeleton,
@@ -214,6 +215,7 @@ export function FilzoApp() {
 
   return (
     <>
+      <OfflineBanner />
       <FilzoPageLoader visible={showLoader} isOffline={isOffline} />
       <FullScreenDropOverlay visible={isDraggingFiles} onlySameIp={store.onlySameIp} />
 
@@ -231,10 +233,28 @@ export function FilzoApp() {
             fileCount={store.allFilesCount}
             onlySameIp={store.onlySameIp}
             onToggleSameIp={store.setOnlySameIp}
+            roomCode={store.roomCode}
+            onChangeRoom={store.setRoomCode}
+            onToast={store.showToast}
             userIp={store.userIp}
             isRefreshing={store.isRefreshing}
             onRefresh={store.refresh}
           />
+
+          {store.roomCode && (
+            <div className="flex items-center justify-between gap-2 rounded-[12px] bg-primary/10 px-3.5 py-2 text-[12.5px] ring-1 ring-inset ring-primary/25">
+              <span className="truncate font-medium text-foreground">
+                Isolated room <span className="font-mono text-primary">#{store.roomCode}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => store.setRoomCode(null)}
+                className="shrink-0 cursor-pointer rounded-full px-2 py-0.5 text-[11.5px] font-medium text-on-surface-variant transition-colors hover:bg-white/[0.08] hover:text-foreground"
+              >
+                Leave
+              </button>
+            </div>
+          )}
 
           <AnimatePresence mode="wait" initial={false}>
             {store.activeTab === "text" ? (

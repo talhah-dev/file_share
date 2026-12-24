@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
+  Check,
   Copy,
   Download,
   ExternalLink,
@@ -15,6 +16,10 @@ import {
   Globe,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import {
+  OverflowActions,
+  type OverflowActionItem,
+} from "@/components/ui/overflow-actions";
 import { CodePreview } from "@/components/filzo/code-preview";
 import { FilePreviewBody } from "@/components/filzo/file-preview-body";
 import { detectTextContent, isTextPreviewableExtension } from "@/lib/content-detect";
@@ -62,17 +67,38 @@ export function ItemPreviewDialog({
   onDeleteFile,
 }: ItemPreviewDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const item = target?.item;
   const activeId = item?.id ?? null;
 
-  // Reset JSON view toggle when opening a different item.
+  // Reset JSON view toggle, copied state, and overflow rail when opening a different item.
   const [prevActiveId, setPrevActiveId] = useState(activeId);
   if (prevActiveId !== activeId) {
     setPrevActiveId(activeId);
     if (showRawJson) setShowRawJson(false);
+    if (copied) setCopied(false);
+    if (moreOpen) setMoreOpen(false);
   }
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopy = () => {
+    if (!target) return;
+    if (target.kind === "text") onCopyText(target.item);
+    else onCopyFileLink(target.item);
+
+    setCopied(true);
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600);
+  };
 
   const detectedText = useMemo(
     () => (target?.kind === "text" ? detectTextContent(target.item.content) : null),
@@ -176,7 +202,7 @@ export function ItemPreviewDialog({
       }}
       className={cn(
         "filzo-dialog m-auto rounded-[18px] bg-popover p-0 text-foreground ring-1 ring-inset ring-border-strong backdrop:bg-[#09080b]/60",
-        isWidePreview ? "w-[min(94vw,680px)]" : "w-[min(92vw,540px)]",
+        isWidePreview ? "w-[min(94vw,780px)]" : "w-[min(94vw,640px)]",
       )}
     >
       {target && item && (
@@ -273,93 +299,111 @@ export function ItemPreviewDialog({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() =>
-                  target.kind === "text" ? onTogglePinText(item.id) : onTogglePinFile(item.id)
-                }
-                className="filzo-surface-interactive inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium text-on-surface-variant"
-              >
-                {item.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
-                <span>{item.pinned ? "Unpin" : "Pin"}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  target.kind === "text" ? onShareText(target.item) : onShareFile(target.item)
-                }
-                className="filzo-surface-interactive inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium text-on-surface-variant"
-              >
-                <Share2 className="size-3.5" />
-                <span>Share</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const snapshot = target;
-                  onClose();
-                  onQrCode(snapshot);
-                }}
-                className="filzo-surface-interactive inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium text-on-surface-variant"
-              >
-                <QrCode className="size-3.5" />
-                <span>QR</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (target.kind === "text") onDeleteText(item.id);
-                  else onDeleteFile(item.id);
-                  onClose();
-                }}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] bg-destructive/15 px-3 text-[12.5px] font-medium text-destructive transition-colors hover:bg-destructive/25"
-              >
-                <Trash2 className="size-3.5" />
-                <span>Delete</span>
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {target.kind === "text" && primaryLink && (
-                <a
-                  href={primaryLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="filzo-surface-interactive inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium text-on-surface-variant"
-                >
-                  <ExternalLink className="size-3.5" />
-                  <span>Open link</span>
-                </a>
-              )}
-
-              <button
-                type="button"
-                onClick={() =>
-                  target.kind === "text"
-                    ? onCopyText(target.item)
-                    : onCopyFileLink(target.item)
-                }
-                className="filzo-surface-interactive inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium text-on-surface-variant"
-              >
-                <Copy className="size-3.5" />
-                <span>{target.kind === "text" ? "Copy" : "Copy link"}</span>
-              </button>
-
-              {target.kind === "file" && (
-                <button
-                  type="button"
-                  onClick={() => onDownloadFile(target.item)}
-                  className="filzo-btn-primary inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] px-3.5 text-[12.5px] font-semibold"
-                >
-                  <Download className="size-3.5" />
-                  <span>Download</span>
-                </button>
-              )}
-            </div>
+            <OverflowActions
+              size="sm"
+              expanded={moreOpen}
+              onExpandedChange={setMoreOpen}
+              collapseOnAction={false}
+              openLabel="More options"
+              closeLabel="Hide options"
+              primaryActions={
+                [
+                  {
+                    id: "copy",
+                    label: copied
+                      ? "Copied"
+                      : target.kind === "text"
+                        ? "Copy"
+                        : "Copy link",
+                    icon: copied ? (
+                      <Check className="size-3.5 text-primary" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    ),
+                    onClick: handleCopy,
+                  },
+                  {
+                    id: "pin",
+                    label: item.pinned ? "Unpin" : "Pin",
+                    icon: item.pinned ? (
+                      <PinOff className="size-3.5" />
+                    ) : (
+                      <Pin className="size-3.5" />
+                    ),
+                    onClick: () =>
+                      target.kind === "text"
+                        ? onTogglePinText(item.id)
+                        : onTogglePinFile(item.id),
+                  },
+                  {
+                    id: "delete",
+                    label: "Delete",
+                    icon: <Trash2 className="size-3.5" />,
+                    onClick: () => {
+                      if (target.kind === "text") onDeleteText(item.id);
+                      else onDeleteFile(item.id);
+                      onClose();
+                    },
+                  },
+                ] satisfies OverflowActionItem[]
+              }
+              overflowActions={
+                [
+                  {
+                    id: "share",
+                    label: "Share",
+                    icon: <Share2 className="size-3.5" />,
+                    onClick: () => {
+                      setMoreOpen(false);
+                      if (target.kind === "text") onShareText(target.item);
+                      else onShareFile(target.item);
+                    },
+                  },
+                  {
+                    id: "qr",
+                    label: "QR",
+                    icon: <QrCode className="size-3.5" />,
+                    onClick: () => {
+                      const snapshot = target;
+                      setMoreOpen(false);
+                      onClose();
+                      onQrCode(snapshot);
+                    },
+                  },
+                  ...(target.kind === "text" && primaryLink
+                    ? [
+                        {
+                          id: "open-link",
+                          label: "Open link",
+                          icon: <ExternalLink className="size-3.5" />,
+                          onClick: () => {
+                            setMoreOpen(false);
+                            window.open(primaryLink, "_blank", "noopener,noreferrer");
+                          },
+                        },
+                      ]
+                    : []),
+                  ...(target.kind === "file"
+                    ? [
+                        {
+                          id: "download",
+                          label: "Download",
+                          icon: <Download className="size-3.5" />,
+                          onClick: () => {
+                            setMoreOpen(false);
+                            onDownloadFile(target.item);
+                          },
+                        },
+                      ]
+                    : []),
+                ] satisfies OverflowActionItem[]
+              }
+              classNames={{
+                track: "filzo-surface border-border/80 bg-surface-container-low/90",
+                action: "cursor-pointer font-medium",
+                toggle: "cursor-pointer",
+              }}
+            />
           </div>
         </div>
       )}

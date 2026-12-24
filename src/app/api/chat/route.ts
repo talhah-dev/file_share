@@ -14,6 +14,7 @@ import {
   type ChatScope,
 } from "@/lib/geo";
 import { BlobConfigError, deleteBlobUrls, uploadFileToBlob } from "@/lib/server/blob";
+import { getActiveTypers, setTypingStatus } from "@/lib/server/chat-typing";
 import { checkRateLimit } from "@/lib/server/rate-limit";
 import { getChatExpiresAt, getClientIp, jsonError } from "@/lib/server/request";
 
@@ -28,6 +29,9 @@ const createChatTextSchema = z.object({
   scope: chatScopeSchema,
   latitude: z.number().finite().min(-90).max(90).optional(),
   longitude: z.number().finite().min(-180).max(180).optional(),
+  replyToId: z.string().uuid().optional().nullable(),
+  replyToSender: z.string().trim().max(32).optional().nullable(),
+  replyToPreview: z.string().trim().max(160).optional().nullable(),
 });
 
 function serializeChatRow(row: ChatMessageRow, distanceM?: number | null) {
@@ -41,6 +45,9 @@ function serializeChatRow(row: ChatMessageRow, distanceM?: number | null) {
     audioDurationMs: row.audioDurationMs,
     scope: (row.scope as ChatScope) || "global",
     distanceM: distanceM !== undefined ? distanceM : null,
+    replyToId: row.replyToId ?? null,
+    replyToSender: row.replyToSender ?? null,
+    replyToPreview: row.replyToPreview ?? null,
     createdAt: row.createdAt.getTime(),
     expiresAt: row.expiresAt.getTime(),
   };
@@ -164,10 +171,17 @@ export async function GET(request: Request) {
           })
         : rows.map((row) => serializeChatRow(row));
 
+    const typing = getActiveTypers({
+      scope,
+      clientIp,
+      excludeSenderId: url.searchParams.get("senderId"),
+    });
+
     return NextResponse.json({
       ok: true,
       scope,
       items,
+      typing,
       serverTime: now.getTime(),
     });
   } catch (error) {
@@ -292,9 +306,21 @@ export async function POST(request: Request) {
         senderIp: clientIp,
         latitude,
         longitude,
+        replyToId: parsed.data.replyToId ?? null,
+        replyToSender: parsed.data.replyToSender ?? null,
+        replyToPreview: parsed.data.replyToPreview ?? null,
         expiresAt,
       })
       .returning();
+
+    // Clear typing indicator once the message is sent
+    setTypingStatus({
+      scope,
+      clientIp,
+      senderId: parsed.data.senderId,
+      senderName: parsed.data.senderName,
+      isTyping: false,
+    });
 
     return NextResponse.json(
       { ok: true, item: serializeChatRow(created, scope === "nearby" ? 0 : null) },

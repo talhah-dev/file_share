@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { FileUploadItem } from "@/components/ui/file-upload-2";
 import {
+  sortByPinnedAndDate,
   useClearFilesMutation,
   useClearTextsMutation,
   useCreateTextMutation,
@@ -15,6 +16,7 @@ import {
   useTextsQuery,
   useUploadFileMutation,
 } from "@/hooks/use-filzo-queries";
+import type { ApiListResponse } from "@/lib/api-client";
 import { filzoQueryKeys, type ApiScope } from "@/lib/query-keys";
 import type {
   FilzoTab,
@@ -24,6 +26,8 @@ import type {
   ViewMode,
 } from "@/types/filzo";
 
+const UNDO_DELAY_MS = 4500;
+
 function createLocalId(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -31,11 +35,15 @@ function createLocalId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function sortItems<T extends { pinned: boolean; createdAt: number }>(list: T[]): T[] {
-  return [...list].sort((a, b) => {
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    return b.createdAt - a.createdAt;
-  });
+function normalizeClientRoom(raw: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return cleaned.length > 0 ? cleaned : null;
 }
 
 export function useFilzoStore() {
@@ -44,6 +52,7 @@ export function useFilzoStore() {
   const [activeTab, setActiveTab] = useState<FilzoTab>("text");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [onlySameIp, setOnlySameIp] = useState(false);
+  const [roomCode, setRoomCodeState] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [now, setNow] = useState<number | null>(null);
@@ -51,13 +60,16 @@ export function useFilzoStore() {
   const [toast, setToast] = useState<FilzoToastState | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
+  const pendingDeletesRef = useRef<Map<string, { timer: number; flush: () => void }>>(
+    new Map(),
+  );
 
   const scope: ApiScope = onlySameIp ? "same-ip" : "all";
 
   // Both lists are cached with staleTime: Infinity, so switching Text <-> Files
   // never triggers a refetch until the user clicks Refresh or reloads the page.
-  const textsQuery = useTextsQuery(scope);
-  const filesQuery = useFilesQuery(scope);
+  const textsQuery = useTextsQuery(scope, roomCode);
+  const filesQuery = useFilesQuery(scope, roomCode);
 
   const createTextMutation = useCreateTextMutation();
   const patchTextMutation = usePatchTextMutation();
@@ -70,21 +82,87 @@ export function useFilzoStore() {
   const clearFilesMutation = useClearFilesMutation();
 
   const showToast = useCallback(
-    (message: string, tone: FilzoToastState["tone"] = "default") => {
+    (
+      message: string,
+      tone: FilzoToastState["tone"] = "default",
+      options?: { action?: FilzoToastState["action"]; durationMs?: number },
+    ) => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-      setToast({ id: Date.now(), message, tone });
-      toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+      setToast({ id: Date.now(), message, tone, action: options?.action });
+      toastTimerRef.current = window.setTimeout(
+        () => setToast(null),
+        options?.durationMs ?? 2600,
+      );
     },
     [],
   );
 
-  // Set client clock after mount for hydration-safe relative timestamps.
+  const setRoomCode = useCallback((next: string | null) => {
+    const cleaned = normalizeClientRoom(next);
+    setRoomCodeState(cleaned);
+    setSearchQuery("");
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (cleaned) url.searchParams.set("room", cleaned);
+      else url.searchParams.delete("room");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+  }, []);
+
+  // Read initial ?room=, ?tab=, and ?shared=1 parameters on mount
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialRoom = normalizeClientRoom(params.get("room"));
+    const initialTab = params.get("tab");
+    const shared = params.get("shared");
+
+    const initTimer = window.setTimeout(() => {
+      if (initialRoom) setRoomCodeState(initialRoom);
+      if (initialTab === "files") setActiveTab("files");
+      else if (initialTab === "text") setActiveTab("text");
+
+      if (shared === "1") {
+        showToast("Shared to Filzo", "success");
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete("shared");
+        cleanUrl.searchParams.delete("tab");
+        window.history.replaceState(
+          null,
+          "",
+          cleanUrl.pathname + cleanUrl.search + cleanUrl.hash,
+        );
+      } else if (shared === "error") {
+        showToast("Could not receive shared item", "destructive");
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete("shared");
+        window.history.replaceState(
+          null,
+          "",
+          cleanUrl.pathname + cleanUrl.search + cleanUrl.hash,
+        );
+      }
+    }, 0);
+
+    return () => window.clearTimeout(initTimer);
+  }, [showToast]);
+
+  // Set client clock after mount for hydration-safe relative timestamps & flush pending deletes on unload.
+  useEffect(() => {
+    const pendingMap = pendingDeletesRef.current;
     const tick = window.setTimeout(() => setNow(Date.now()), 0);
     const interval = window.setInterval(() => setNow(Date.now()), 60_000);
+    const flushAll = () => {
+      for (const entry of pendingMap.values()) {
+        window.clearTimeout(entry.timer);
+        entry.flush();
+      }
+      pendingMap.clear();
+    };
+    window.addEventListener("beforeunload", flushAll);
     return () => {
       window.clearTimeout(tick);
       window.clearInterval(interval);
+      window.removeEventListener("beforeunload", flushAll);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
@@ -98,7 +176,7 @@ export function useFilzoStore() {
       setNow(Date.now());
 
       createTextMutation.mutate(
-        { content, sameIpOnly: onlySameIp },
+        { content, sameIpOnly: onlySameIp, roomCode },
         {
           onSuccess: () => {
             showToast(onlySameIp ? "Sent · Same IP" : "Sent · Global", "success");
@@ -110,7 +188,7 @@ export function useFilzoStore() {
       );
       return true;
     },
-    [onlySameIp, createTextMutation, showToast],
+    [onlySameIp, roomCode, createTextMutation, showToast],
   );
 
   const togglePinText = useCallback(
@@ -153,24 +231,94 @@ export function useFilzoStore() {
 
   const deleteText = useCallback(
     (id: string) => {
-      deleteTextMutation.mutate(id, {
-        onSuccess: () => showToast("Deleted", "destructive"),
-        onError: (err) => {
-          showToast(err instanceof Error ? err.message : "Failed to delete", "destructive");
+      const item =
+        textsQuery.data?.items.find((t) => t.id === id) ??
+        queryClient
+          .getQueryData<ApiListResponse<SharedTextItem>>(
+            filzoQueryKeys.textList("all", roomCode, ""),
+          )
+          ?.items.find((t) => t.id === id);
+
+      if (!item) {
+        deleteTextMutation.mutate(id);
+        return;
+      }
+
+      // Cancel any existing pending delete for the same id
+      const existing = pendingDeletesRef.current.get(`text:${id}`);
+      if (existing) window.clearTimeout(existing.timer);
+
+      // Optimistically remove from all text caches immediately
+      queryClient.setQueriesData<ApiListResponse<SharedTextItem>>(
+        { queryKey: filzoQueryKeys.texts() },
+        (old) => {
+          if (!old) return old;
+          const next = old.items.filter((t) => t.id !== id);
+          if (next.length === old.items.length) return old;
+          return { ...old, items: next, total: Math.max(0, old.total - 1) };
         },
+      );
+
+      const restore = () => {
+        const pending = pendingDeletesRef.current.get(`text:${id}`);
+        if (pending) {
+          window.clearTimeout(pending.timer);
+          pendingDeletesRef.current.delete(`text:${id}`);
+        }
+        const targetRoom = item.roomCode ?? null;
+        const scopes: ApiScope[] = item.sameIpOnly ? ["all", "same-ip"] : ["all"];
+        for (const s of scopes) {
+          queryClient.setQueryData<ApiListResponse<SharedTextItem>>(
+            filzoQueryKeys.textList(s, targetRoom, ""),
+            (old) => {
+              if (!old) return old;
+              if (old.items.some((t) => t.id === id)) return old;
+              return {
+                ...old,
+                items: sortByPinnedAndDate([item, ...old.items]),
+                total: old.total + 1,
+              };
+            },
+          );
+        }
+        showToast("Restored", "success");
+      };
+
+      const flush = () => {
+        pendingDeletesRef.current.delete(`text:${id}`);
+        deleteTextMutation.mutate(id, {
+          onError: () => restore(),
+        });
+      };
+
+      const timer = window.setTimeout(flush, UNDO_DELAY_MS);
+      pendingDeletesRef.current.set(`text:${id}`, { timer, flush });
+
+      showToast("Deleted", "destructive", {
+        durationMs: UNDO_DELAY_MS,
+        action: { label: "Undo", onClick: restore },
       });
     },
-    [deleteTextMutation, showToast],
+    [textsQuery.data, queryClient, roomCode, deleteTextMutation, showToast],
   );
 
   const clearTexts = useCallback(() => {
-    clearTextsMutation.mutate(scope, {
-      onSuccess: () => showToast("Deleted all texts", "destructive"),
-      onError: (err) => {
-        showToast(err instanceof Error ? err.message : "Failed to delete all", "destructive");
+    for (const [key, entry] of pendingDeletesRef.current.entries()) {
+      if (key.startsWith("text:")) {
+        window.clearTimeout(entry.timer);
+        pendingDeletesRef.current.delete(key);
+      }
+    }
+    clearTextsMutation.mutate(
+      { scope, room: roomCode },
+      {
+        onSuccess: () => showToast("Deleted all texts", "destructive"),
+        onError: (err) => {
+          showToast(err instanceof Error ? err.message : "Failed to delete all", "destructive");
+        },
       },
-    });
-  }, [clearTextsMutation, scope, showToast]);
+    );
+  }, [clearTextsMutation, scope, roomCode, showToast]);
 
   const addFiles = useCallback(
     (selectedFiles: File[]) => {
@@ -191,6 +339,7 @@ export function useFilzoStore() {
           await uploadFileMutation.mutateAsync({
             file: entry.file,
             sameIpOnly: onlySameIp,
+            roomCode,
             onProgress: (percentage) => {
               setUploadQueue((prev) =>
                 prev.map((q) => (q.id === entry.id ? { ...q, progress: percentage } : q)),
@@ -222,7 +371,7 @@ export function useFilzoStore() {
         }
       });
     },
-    [onlySameIp, uploadFileMutation, showToast],
+    [onlySameIp, roomCode, uploadFileMutation, showToast],
   );
 
   const removeQueueItem = useCallback((id: string) => {
@@ -269,27 +418,95 @@ export function useFilzoStore() {
 
   const deleteFile = useCallback(
     (id: string) => {
-      deleteFileMutation.mutate(id, {
-        onSuccess: () => showToast("Deleted", "destructive"),
-        onError: (err) => {
-          showToast(err instanceof Error ? err.message : "Failed to delete", "destructive");
+      const item =
+        filesQuery.data?.items.find((f) => f.id === id) ??
+        queryClient
+          .getQueryData<ApiListResponse<SharedFileItem>>(
+            filzoQueryKeys.fileList("all", roomCode, ""),
+          )
+          ?.items.find((f) => f.id === id);
+
+      if (!item) {
+        deleteFileMutation.mutate(id);
+        return;
+      }
+
+      const existing = pendingDeletesRef.current.get(`file:${id}`);
+      if (existing) window.clearTimeout(existing.timer);
+
+      queryClient.setQueriesData<ApiListResponse<SharedFileItem>>(
+        { queryKey: filzoQueryKeys.files() },
+        (old) => {
+          if (!old) return old;
+          const next = old.items.filter((f) => f.id !== id);
+          if (next.length === old.items.length) return old;
+          return { ...old, items: next, total: Math.max(0, old.total - 1) };
         },
+      );
+
+      const restore = () => {
+        const pending = pendingDeletesRef.current.get(`file:${id}`);
+        if (pending) {
+          window.clearTimeout(pending.timer);
+          pendingDeletesRef.current.delete(`file:${id}`);
+        }
+        const targetRoom = item.roomCode ?? null;
+        const scopes: ApiScope[] = item.sameIpOnly ? ["all", "same-ip"] : ["all"];
+        for (const s of scopes) {
+          queryClient.setQueryData<ApiListResponse<SharedFileItem>>(
+            filzoQueryKeys.fileList(s, targetRoom, ""),
+            (old) => {
+              if (!old) return old;
+              if (old.items.some((f) => f.id === id)) return old;
+              return {
+                ...old,
+                items: sortByPinnedAndDate([item, ...old.items]),
+                total: old.total + 1,
+              };
+            },
+          );
+        }
+        showToast("Restored", "success");
+      };
+
+      const flush = () => {
+        pendingDeletesRef.current.delete(`file:${id}`);
+        deleteFileMutation.mutate(id, {
+          onError: () => restore(),
+        });
+      };
+
+      const timer = window.setTimeout(flush, UNDO_DELAY_MS);
+      pendingDeletesRef.current.set(`file:${id}`, { timer, flush });
+
+      showToast("Deleted", "destructive", {
+        durationMs: UNDO_DELAY_MS,
+        action: { label: "Undo", onClick: restore },
       });
     },
-    [deleteFileMutation, showToast],
+    [filesQuery.data, queryClient, roomCode, deleteFileMutation, showToast],
   );
 
   const clearFiles = useCallback(() => {
-    clearFilesMutation.mutate(scope, {
-      onSuccess: () => {
-        setUploadQueue([]);
-        showToast("Deleted all files", "destructive");
+    for (const [key, entry] of pendingDeletesRef.current.entries()) {
+      if (key.startsWith("file:")) {
+        window.clearTimeout(entry.timer);
+        pendingDeletesRef.current.delete(key);
+      }
+    }
+    clearFilesMutation.mutate(
+      { scope, room: roomCode },
+      {
+        onSuccess: () => {
+          setUploadQueue([]);
+          showToast("Deleted all files", "destructive");
+        },
+        onError: (err) => {
+          showToast(err instanceof Error ? err.message : "Failed to delete all", "destructive");
+        },
       },
-      onError: (err) => {
-        showToast(err instanceof Error ? err.message : "Failed to delete all", "destructive");
-      },
-    });
-  }, [clearFilesMutation, scope, showToast]);
+    );
+  }, [clearFilesMutation, scope, roomCode, showToast]);
 
   const downloadFile = useCallback(
     (item: SharedFileItem) => {
@@ -328,7 +545,7 @@ export function useFilzoStore() {
     const filtered = q
       ? raw.filter((item) => item.content.toLowerCase().includes(q))
       : raw;
-    return sortItems(filtered);
+    return sortByPinnedAndDate(filtered);
   }, [textsQuery.data, searchQuery]);
 
   const visibleFiles = useMemo<SharedFileItem[]>(() => {
@@ -341,7 +558,7 @@ export function useFilzoStore() {
             item.extension.toLowerCase().includes(q),
         )
       : raw;
-    return sortItems(filtered);
+    return sortByPinnedAndDate(filtered);
   }, [filesQuery.data, searchQuery]);
 
   const isInitialLoading = textsQuery.isLoading || filesQuery.isLoading;
@@ -356,6 +573,8 @@ export function useFilzoStore() {
     setViewMode,
     onlySameIp,
     setOnlySameIp,
+    roomCode,
+    setRoomCode,
     searchQuery,
     setSearchQuery,
     isInitialLoading,

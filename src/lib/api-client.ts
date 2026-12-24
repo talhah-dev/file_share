@@ -8,6 +8,7 @@ export interface ApiListResponse<T> {
   total: number;
   clientIp: string;
   scope: ApiScope;
+  room?: string | null;
 }
 
 export interface ApiItemResponse<T> {
@@ -55,15 +56,26 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
 
 // ── Texts API ────────────────────────────────────────────────────────────────
 
-export function fetchTexts(params: { scope: ApiScope; q?: string; limit?: number; offset?: number }) {
+export function fetchTexts(params: {
+  scope: ApiScope;
+  room?: string | null;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}) {
   const sp = new URLSearchParams({ scope: params.scope });
+  if (params.room) sp.set("room", params.room);
   if (params.q?.trim()) sp.set("q", params.q.trim());
   if (params.limit !== undefined) sp.set("limit", String(params.limit));
   if (params.offset !== undefined) sp.set("offset", String(params.offset));
   return requestJson<ApiListResponse<SharedTextItem>>(`/api/texts?${sp.toString()}`);
 }
 
-export function createText(input: { content: string; sameIpOnly: boolean }) {
+export function createText(input: {
+  content: string;
+  sameIpOnly: boolean;
+  roomCode?: string | null;
+}) {
   return requestJson<ApiItemResponse<SharedTextItem>>("/api/texts", {
     method: "POST",
     body: JSON.stringify(input),
@@ -83,8 +95,10 @@ export function deleteText(id: string) {
   });
 }
 
-export function clearTexts(scope: ApiScope) {
-  return requestJson<{ ok: true; deletedCount: number }>(`/api/texts?scope=${scope}`, {
+export function clearTexts(scope: ApiScope, room?: string | null) {
+  const sp = new URLSearchParams({ scope });
+  if (room) sp.set("room", room);
+  return requestJson<{ ok: true; deletedCount: number }>(`/api/texts?${sp.toString()}`, {
     method: "DELETE",
   });
 }
@@ -93,12 +107,14 @@ export function clearTexts(scope: ApiScope) {
 
 export function fetchFiles(params: {
   scope: ApiScope;
+  room?: string | null;
   q?: string;
   category?: FileCategory;
   limit?: number;
   offset?: number;
 }) {
   const sp = new URLSearchParams({ scope: params.scope });
+  if (params.room) sp.set("room", params.room);
   if (params.q?.trim()) sp.set("q", params.q.trim());
   if (params.category) sp.set("category", params.category);
   if (params.limit !== undefined) sp.set("limit", String(params.limit));
@@ -113,12 +129,14 @@ export function fetchFiles(params: {
 function uploadFileViaServer(input: {
   file: File;
   sameIpOnly: boolean;
+  roomCode?: string | null;
   onProgress?: (percentage: number) => void;
 }): Promise<ApiItemResponse<SharedFileItem>> {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
     formData.append("file", input.file);
     formData.append("sameIpOnly", String(input.sameIpOnly));
+    if (input.roomCode) formData.append("roomCode", input.roomCode);
 
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/files");
@@ -156,6 +174,7 @@ function uploadFileViaServer(input: {
 export async function uploadFileDirect(input: {
   file: File;
   sameIpOnly: boolean;
+  roomCode?: string | null;
   onProgress?: (percentage: number) => void;
 }): Promise<ApiItemResponse<SharedFileItem>> {
   const safeName = input.file.name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "file";
@@ -179,6 +198,7 @@ export async function uploadFileDirect(input: {
         mimeType: blob.contentType || input.file.type || "application/octet-stream",
         storageKey: blob.url,
         sameIpOnly: input.sameIpOnly,
+        roomCode: input.roomCode ?? null,
       }),
     });
   } catch (directError) {
@@ -203,8 +223,10 @@ export function deleteFile(id: string) {
   });
 }
 
-export function clearFiles(scope: ApiScope) {
-  return requestJson<{ ok: true; deletedCount: number }>(`/api/files?scope=${scope}`, {
+export function clearFiles(scope: ApiScope, room?: string | null) {
+  const sp = new URLSearchParams({ scope });
+  if (room) sp.set("room", room);
+  return requestJson<{ ok: true; deletedCount: number }>(`/api/files?${sp.toString()}`, {
     method: "DELETE",
   });
 }
@@ -215,6 +237,7 @@ export function searchFilzo(params: {
   q: string;
   type?: "all" | "text" | "file";
   scope?: ApiScope;
+  room?: string | null;
   limit?: number;
 }) {
   const sp = new URLSearchParams({
@@ -222,6 +245,7 @@ export function searchFilzo(params: {
     type: params.type ?? "all",
     scope: params.scope ?? "all",
   });
+  if (params.room) sp.set("room", params.room);
   if (params.limit !== undefined) sp.set("limit", String(params.limit));
   return requestJson<ApiSearchResponse>(`/api/search?${sp.toString()}`);
 }

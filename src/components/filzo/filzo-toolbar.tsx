@@ -1,8 +1,22 @@
 "use client";
 
-import React from "react";
+import React, { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
-import { FileText, FolderOpen, RefreshCw, Shield, Globe } from "lucide-react";
+import {
+  FileText,
+  FolderOpen,
+  Globe,
+  Hash,
+  MessageCircle,
+  RefreshCw,
+  Shield,
+} from "lucide-react";
+import {
+  OverflowActions,
+  type OverflowActionItem,
+} from "@/components/ui/overflow-actions";
+import { RoomCodeControl } from "@/components/filzo/room-code-control";
 import { cn } from "@/lib/utils";
 import type { FilzoTab } from "@/types/filzo";
 
@@ -13,6 +27,9 @@ export interface FilzoToolbarProps {
   fileCount: number;
   onlySameIp: boolean;
   onToggleSameIp: (checked: boolean) => void;
+  roomCode: string | null;
+  onChangeRoom: (code: string | null) => void;
+  onToast: (message: string, tone?: "default" | "success" | "destructive") => void;
   userIp: string;
   isRefreshing: boolean;
   onRefresh: () => void;
@@ -30,64 +47,113 @@ export function FilzoToolbar({
   fileCount,
   onlySameIp,
   onToggleSameIp,
-  userIp,
+  roomCode,
+  onChangeRoom,
+  onToast,
   isRefreshing,
   onRefresh,
 }: FilzoToolbarProps) {
+  const router = useRouter();
+  const [actionsExpanded, setActionsExpanded] = useState(false);
+  const [roomOpen, setRoomOpen] = useState(false);
+
   const counts: Record<FilzoTab, number> = {
     text: textCount,
     files: fileCount,
   };
 
+  const primaryActions = useMemo<OverflowActionItem[]>(
+    () => [
+      {
+        id: "same-ip",
+        label: "Only same IP",
+        ariaLabel: onlySameIp ? "Same IP mode on" : "Only same IP",
+        icon: onlySameIp ? (
+          <Shield className="size-3.5 text-primary" />
+        ) : (
+          <Globe className="size-3.5" />
+        ),
+        onClick: () => onToggleSameIp(!onlySameIp),
+      },
+      {
+        id: "refresh",
+        label: "Refresh",
+        disabled: isRefreshing,
+        icon: (
+          <RefreshCw
+            className={cn(
+              "size-3.5 transition-transform duration-300",
+              isRefreshing && "animate-spin text-primary",
+            )}
+          />
+        ),
+        onClick: onRefresh,
+      },
+    ],
+    [onlySameIp, onToggleSameIp, isRefreshing, onRefresh],
+  );
+
+  const overflowActions = useMemo<OverflowActionItem[]>(
+    () => [
+      {
+        id: "room",
+        label: roomCode ? `#${roomCode}` : "Room",
+        ariaLabel: roomCode ? `Room ${roomCode}` : "Custom room",
+        icon: (
+          <Hash className={cn("size-3.5", roomCode && "text-primary")} />
+        ),
+        onClick: () => setRoomOpen((v) => !v),
+      },
+      {
+        id: "chat",
+        label: "Chat",
+        ariaLabel: "Open chat rooms",
+        icon: <MessageCircle className="size-3.5" />,
+        onClick: () => router.push("/chat"),
+      },
+    ],
+    [roomCode, router],
+  );
+
   return (
     <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      {/* Controls: on mobile shown above tabs (space-between), on desktop right side */}
-      <div className="order-1 flex w-full items-center justify-between gap-2 sm:order-2 sm:w-auto sm:justify-end">
-        <label
-          title={onlySameIp ? `Only visible on ${userIp}` : "Shared globally (toggle for same Wi-Fi IP only)"}
-          className={cn(
-            "filzo-surface-interactive inline-flex h-9 cursor-pointer items-center gap-2.5 rounded-full px-3 text-[12.5px] font-medium select-none",
-            onlySameIp ? "text-foreground ring-1 ring-inset ring-primary/40" : "text-on-surface-variant",
-          )}
-        >
-          <span className="inline-flex items-center gap-1.5">
-            {onlySameIp ? (
-              <Shield className="size-3.5 text-primary" />
-            ) : (
-              <Globe className="size-3.5 text-muted-foreground" />
-            )}
-            <span>Only same IP</span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={onlySameIp}
-            aria-checked={onlySameIp}
-            onChange={(e) => onToggleSameIp(e.target.checked)}
-            className="peer sr-only"
-          />
-          <span
-            data-checked={onlySameIp}
-            className="filzo-switch-track peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background"
-            aria-hidden="true"
-          >
-            <span className="filzo-switch-thumb" />
-          </span>
-        </label>
+      {/* Right-side connected action rail: Same IP + Refresh always shown, Room + Chat spring open */}
+      <div className="relative order-1 flex w-full flex-col items-end sm:order-2 sm:w-auto">
+        <OverflowActions
+          size="sm"
+          primaryActions={primaryActions}
+          overflowActions={overflowActions}
+          expanded={actionsExpanded}
+          onExpandedChange={setActionsExpanded}
+          openLabel="More actions"
+          closeLabel="Hide actions"
+          classNames={{
+            track: "filzo-surface border-border/80 bg-surface-container-low/90",
+            action: "cursor-pointer font-medium",
+            primaryAction: cn(
+              onlySameIp
+                ? "first:text-[#7c3aed] first:ring-1 first:ring-inset first:ring-primary/40 dark:first:text-[#e4cdff]"
+                : "",
+            ),
+            overflowAction: cn(
+              roomCode
+                ? "first:text-[#7c3aed] first:ring-1 first:ring-inset first:ring-primary/40 dark:first:text-[#e4cdff]"
+                : "",
+            ),
+            toggle: "cursor-pointer",
+          }}
+        />
 
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={isRefreshing}
-          aria-label="Refresh list"
-          title="Refresh"
-          className="filzo-surface-interactive inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-on-surface-variant outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-        >
-          <RefreshCw
-            className={cn("size-3.5 transition-transform duration-300", isRefreshing && "animate-spin text-primary")}
+        <div className="relative w-full">
+          <RoomCodeControl
+            roomCode={roomCode}
+            onChangeRoom={onChangeRoom}
+            onToast={onToast}
+            open={roomOpen}
+            onOpenChange={setRoomOpen}
+            hideTrigger
           />
-          <span className="hidden sm:inline">Refresh</span>
-        </button>
+        </div>
       </div>
 
       {/* Two-tab switcher: on mobile full-width below controls, on desktop left side */}
@@ -108,7 +174,9 @@ export function FilzoToolbar({
               onClick={() => onTabChange(tab.id)}
               className={cn(
                 "relative inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3.5 text-[13.5px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
-                active ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+                active
+                  ? "text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
               {active && (

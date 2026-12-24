@@ -22,6 +22,7 @@ export interface SharedTextItem {
   content: string;
   pinned: boolean;
   sameIpOnly: boolean;
+  roomCode?: string | null;
   senderIp: string;
   createdAt: number;
   expiresAt: number;
@@ -38,6 +39,7 @@ export interface SharedFileItem {
   downloadUrl?: string;
   pinned: boolean;
   sameIpOnly: boolean;
+  roomCode?: string | null;
   senderIp: string;
   createdAt: number;
   expiresAt: number;
@@ -51,4 +53,8 @@ export interface FilzoToastState {
   id: number;
   message: string;
   tone: "default" | "success" | "destructive";
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
 }

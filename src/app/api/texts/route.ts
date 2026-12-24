@@ -18,6 +18,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const parsed = listTextsQuerySchema.safeParse({
       scope: url.searchParams.get("scope") ?? undefined,
+      room: url.searchParams.get("room") ?? undefined,
       q: url.searchParams.get("q") ?? undefined,
       limit: url.searchParams.get("limit") ?? undefined,
       offset: url.searchParams.get("offset") ?? undefined,
@@ -27,11 +28,11 @@ export async function GET(request: Request) {
       return jsonError("Invalid query parameters", 400, parsed.error.flatten());
     }
 
-    const { scope, q, limit, offset } = parsed.data;
+    const { scope, room, q, limit, offset } = parsed.data;
     const clientIp = getClientIp(request);
     const db = getDb();
 
-    const baseWhere = textVisibilityWhere(clientIp, scope);
+    const baseWhere = textVisibilityWhere(clientIp, scope, room);
     const whereClause = q
       ? and(baseWhere, ilike(sharedTexts.content, `%${q}%`))!
       : baseWhere;
@@ -56,6 +57,7 @@ export async function GET(request: Request) {
       total: countRows[0]?.count ?? 0,
       clientIp,
       scope,
+      room,
     });
   } catch (error) {
     console.error("[GET /api/texts]", error);
@@ -94,6 +96,7 @@ export async function POST(request: Request) {
       .values({
         content: parsed.data.content,
         sameIpOnly: parsed.data.sameIpOnly,
+        roomCode: parsed.data.roomCode,
         senderIp: clientIp,
         expiresAt,
       })
@@ -120,8 +123,9 @@ export async function DELETE(request: Request) {
     }
 
     const clientIp = getClientIp(request);
+    const room = url.searchParams.get("room")?.trim().toLowerCase() || null;
     const db = getDb();
-    const whereClause = textVisibilityWhere(clientIp, scopeParsed.data);
+    const whereClause = textVisibilityWhere(clientIp, scopeParsed.data, room);
 
     const deleted = await db
       .delete(sharedTexts)

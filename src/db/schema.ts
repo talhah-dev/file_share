@@ -17,6 +17,7 @@ export const sharedTexts = pgTable(
     content: text("content").notNull(),
     pinned: boolean("pinned").notNull().default(false),
     sameIpOnly: boolean("same_ip_only").notNull().default(false),
+    roomCode: text("room_code"),
     senderIp: text("sender_ip").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -26,6 +27,7 @@ export const sharedTexts = pgTable(
   (table) => [
     index("shared_texts_expires_at_idx").on(table.expiresAt),
     index("shared_texts_sender_ip_idx").on(table.senderIp),
+    index("shared_texts_room_code_idx").on(table.roomCode),
     index("shared_texts_pinned_created_idx").on(table.pinned, table.createdAt),
   ],
 );
@@ -42,6 +44,7 @@ export const sharedFiles = pgTable(
     storageKey: text("storage_key").notNull(),
     pinned: boolean("pinned").notNull().default(false),
     sameIpOnly: boolean("same_ip_only").notNull().default(false),
+    roomCode: text("room_code"),
     senderIp: text("sender_ip").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -51,6 +54,7 @@ export const sharedFiles = pgTable(
   (table) => [
     index("shared_files_expires_at_idx").on(table.expiresAt),
     index("shared_files_sender_ip_idx").on(table.senderIp),
+    index("shared_files_room_code_idx").on(table.roomCode),
     index("shared_files_pinned_created_idx").on(table.pinned, table.createdAt),
   ],
 );
@@ -69,6 +73,9 @@ export const chatMessages = pgTable(
     senderIp: text("sender_ip").notNull().default(""),
     latitude: doublePrecision("latitude"),
     longitude: doublePrecision("longitude"),
+    replyToId: uuid("reply_to_id"),
+    replyToSender: text("reply_to_sender"),
+    replyToPreview: text("reply_to_preview"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

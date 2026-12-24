@@ -19,7 +19,9 @@ import {
 import { filzoQueryKeys, type ApiScope } from "@/lib/query-keys";
 import type { FileCategory, SharedFileItem, SharedTextItem } from "@/types/filzo";
 
-function sortByPinnedAndDate<T extends { pinned: boolean; createdAt: number }>(items: T[]): T[] {
+export function sortByPinnedAndDate<T extends { pinned: boolean; createdAt: number }>(
+  items: T[],
+): T[] {
   return [...items].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     return b.createdAt - a.createdAt;
@@ -28,17 +30,22 @@ function sortByPinnedAndDate<T extends { pinned: boolean; createdAt: number }>(i
 
 // ── Queries (cache-first, never refetch on tab switch) ───────────────────────
 
-export function useTextsQuery(scope: ApiScope, q = "") {
+export function useTextsQuery(scope: ApiScope, room: string | null = null, q = "") {
   return useQuery({
-    queryKey: filzoQueryKeys.textList(scope, q),
-    queryFn: () => fetchTexts({ scope, q }),
+    queryKey: filzoQueryKeys.textList(scope, room, q),
+    queryFn: () => fetchTexts({ scope, room, q }),
   });
 }
 
-export function useFilesQuery(scope: ApiScope, q = "", category?: FileCategory) {
+export function useFilesQuery(
+  scope: ApiScope,
+  room: string | null = null,
+  q = "",
+  category?: FileCategory,
+) {
   return useQuery({
-    queryKey: filzoQueryKeys.fileList(scope, q, category),
-    queryFn: () => fetchFiles({ scope, q, category }),
+    queryKey: filzoQueryKeys.fileList(scope, room, q, category),
+    queryFn: () => fetchFiles({ scope, room, q, category }),
   });
 }
 
@@ -46,11 +53,12 @@ export function useSearchQuery(
   q: string,
   type: "all" | "text" | "file" = "all",
   scope: ApiScope = "all",
+  room: string | null = null,
 ) {
   const trimmed = q.trim();
   return useQuery({
-    queryKey: filzoQueryKeys.search(trimmed, type, scope),
-    queryFn: () => searchFilzo({ q: trimmed, type, scope }),
+    queryKey: filzoQueryKeys.search(trimmed, type, scope, room),
+    queryFn: () => searchFilzo({ q: trimmed, type, scope, room }),
     enabled: trimmed.length > 0,
   });
 }
@@ -63,10 +71,11 @@ export function useCreateTextMutation() {
     mutationFn: createText,
     onSuccess: (res) => {
       const created = res.item;
+      const room = created.roomCode ?? null;
       const scopes: ApiScope[] = created.sameIpOnly ? ["all", "same-ip"] : ["all"];
       for (const scope of scopes) {
         queryClient.setQueryData<ApiListResponse<SharedTextItem>>(
-          filzoQueryKeys.textList(scope, ""),
+          filzoQueryKeys.textList(scope, room, ""),
           (old) => {
             if (!old) return old;
             return {
@@ -95,7 +104,6 @@ export function usePatchTextMutation() {
           const exists = old.items.some((item) => item.id === updated.id);
           if (!exists) return old;
 
-          // If toggled off sameIpOnly, drop from same-ip list cache cleanly.
           if (old.scope === "same-ip" && !updated.sameIpOnly) {
             return {
               ...old,
@@ -137,20 +145,22 @@ export function useDeleteTextMutation() {
 export function useClearTextsMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: clearTexts,
-    onSuccess: (_res, scope) => {
+    mutationFn: ({ scope, room }: { scope: ApiScope; room?: string | null }) =>
+      clearTexts(scope, room),
+    onSuccess: (_res, { scope, room }) => {
+      const r = room ?? null;
       queryClient.setQueryData<ApiListResponse<SharedTextItem>>(
-        filzoQueryKeys.textList(scope, ""),
+        filzoQueryKeys.textList(scope, r, ""),
         (old) => (old ? { ...old, items: [], total: 0 } : old),
       );
       if (scope === "all") {
         queryClient.setQueryData<ApiListResponse<SharedTextItem>>(
-          filzoQueryKeys.textList("same-ip", ""),
+          filzoQueryKeys.textList("same-ip", r, ""),
           (old) => (old ? { ...old, items: [], total: 0 } : old),
         );
       } else {
         queryClient.setQueryData<ApiListResponse<SharedTextItem>>(
-          filzoQueryKeys.textList("all", ""),
+          filzoQueryKeys.textList("all", r, ""),
           (old) => {
             if (!old) return old;
             const next = old.items.filter((item) => !item.sameIpOnly);
@@ -170,10 +180,11 @@ export function useUploadFileMutation() {
     mutationFn: uploadFileDirect,
     onSuccess: (res) => {
       const created = res.item;
+      const room = created.roomCode ?? null;
       const scopes: ApiScope[] = created.sameIpOnly ? ["all", "same-ip"] : ["all"];
       for (const scope of scopes) {
         queryClient.setQueryData<ApiListResponse<SharedFileItem>>(
-          filzoQueryKeys.fileList(scope, ""),
+          filzoQueryKeys.fileList(scope, room, ""),
           (old) => {
             if (!old) return old;
             return {
@@ -243,20 +254,22 @@ export function useDeleteFileMutation() {
 export function useClearFilesMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: clearFiles,
-    onSuccess: (_res, scope) => {
+    mutationFn: ({ scope, room }: { scope: ApiScope; room?: string | null }) =>
+      clearFiles(scope, room),
+    onSuccess: (_res, { scope, room }) => {
+      const r = room ?? null;
       queryClient.setQueryData<ApiListResponse<SharedFileItem>>(
-        filzoQueryKeys.fileList(scope, ""),
+        filzoQueryKeys.fileList(scope, r, ""),
         (old) => (old ? { ...old, items: [], total: 0 } : old),
       );
       if (scope === "all") {
         queryClient.setQueryData<ApiListResponse<SharedFileItem>>(
-          filzoQueryKeys.fileList("same-ip", ""),
+          filzoQueryKeys.fileList("same-ip", r, ""),
           (old) => (old ? { ...old, items: [], total: 0 } : old),
         );
       } else {
         queryClient.setQueryData<ApiListResponse<SharedFileItem>>(
-          filzoQueryKeys.fileList("all", ""),
+          filzoQueryKeys.fileList("all", r, ""),
           (old) => {
             if (!old) return old;
             const next = old.items.filter((item) => !item.sameIpOnly);

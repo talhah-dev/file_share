@@ -14,6 +14,7 @@ import { checkRateLimit } from "@/lib/server/rate-limit";
 import {
   createFileMetadataSchema,
   listFilesQuerySchema,
+  normalizeRoomCode,
   scopeSchema,
 } from "@/lib/server/validators";
 
@@ -24,6 +25,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const parsed = listFilesQuerySchema.safeParse({
       scope: url.searchParams.get("scope") ?? undefined,
+      room: url.searchParams.get("room") ?? undefined,
       category: url.searchParams.get("category") ?? undefined,
       q: url.searchParams.get("q") ?? undefined,
       limit: url.searchParams.get("limit") ?? undefined,
@@ -34,11 +36,11 @@ export async function GET(request: Request) {
       return jsonError("Invalid query parameters", 400, parsed.error.flatten());
     }
 
-    const { scope, category, q, limit, offset } = parsed.data;
+    const { scope, room, category, q, limit, offset } = parsed.data;
     const clientIp = getClientIp(request);
     const db = getDb();
 
-    const conditions = [fileVisibilityWhere(clientIp, scope)];
+    const conditions = [fileVisibilityWhere(clientIp, scope, room)];
     if (category) conditions.push(eq(sharedFiles.category, category));
     if (q) {
       conditions.push(
@@ -70,6 +72,7 @@ export async function GET(request: Request) {
       total: countRows[0]?.count ?? 0,
       clientIp,
       scope,
+      room,
     });
   } catch (error) {
     console.error("[GET /api/files]", error);
@@ -103,6 +106,7 @@ export async function POST(request: Request) {
 
       const sameIpRaw = formData.get("sameIpOnly");
       const sameIpOnly = sameIpRaw === "true" || sameIpRaw === "1";
+      const roomCode = normalizeRoomCode(String(formData.get("roomCode") ?? ""));
 
       const uploaded = await uploadFileToBlob(entry);
       const extension = getFileExtension(entry.name);
@@ -118,6 +122,7 @@ export async function POST(request: Request) {
           category,
           storageKey: uploaded.url,
           sameIpOnly,
+          roomCode,
           senderIp: clientIp,
           expiresAt,
         })
@@ -155,6 +160,7 @@ export async function POST(request: Request) {
         category,
         storageKey: parsed.data.storageKey,
         sameIpOnly: parsed.data.sameIpOnly,
+        roomCode: parsed.data.roomCode,
         senderIp: clientIp,
         expiresAt,
       })
@@ -184,8 +190,9 @@ export async function DELETE(request: Request) {
     }
 
     const clientIp = getClientIp(request);
+    const room = normalizeRoomCode(url.searchParams.get("room"));
     const db = getDb();
-    const whereClause = fileVisibilityWhere(clientIp, scopeParsed.data);
+    const whereClause = fileVisibilityWhere(clientIp, scopeParsed.data, room);
 
     const deleted = await db
       .delete(sharedFiles)

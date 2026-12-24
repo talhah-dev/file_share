@@ -3,6 +3,7 @@ import { DM_Sans, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { QueryProvider } from "@/components/providers/query-provider";
+import { SwRegister } from "@/components/pwa/sw-register";
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://filzo.app";
 const SITE_NAME = "Filzo";
@@ -126,6 +127,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
         <QueryProvider>{children}</QueryProvider>
+        <SwRegister />
       </body>
     </html>
   );

@@ -6,6 +6,7 @@ import { useMotionValue } from "motion/react";
 import {
   ArrowLeft,
   Check,
+  CornerUpLeft,
   Globe,
   Loader2,
   MapPin,
@@ -13,6 +14,7 @@ import {
   Send,
   Shield,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   Message,
@@ -28,6 +30,7 @@ import {
 import { VoiceNote } from "@/components/agents/voice-note";
 import { RoomPicker } from "@/components/chat/room-picker";
 import { VoiceNotePlayer } from "@/components/chat/voice-note-player";
+import { OfflineBanner } from "@/components/filzo/offline-banner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ThemeToggler } from "@/components/ui/theme-toggler";
 import {
@@ -53,14 +56,23 @@ export interface ChatMessageItem {
   audioDurationMs: number | null;
   scope: ChatScope;
   distanceM: number | null;
+  replyToId?: string | null;
+  replyToSender?: string | null;
+  replyToPreview?: string | null;
   createdAt: number;
   expiresAt: number;
+}
+
+interface TypingUser {
+  senderId: string;
+  senderName: string;
 }
 
 interface ChatListResponse {
   ok: true;
   scope: ChatScope;
   items: ChatMessageItem[];
+  typing?: TypingUser[];
   serverTime: number;
 }
 
@@ -176,8 +188,10 @@ async function fetchChatMessages(
   scope: ChatScope,
   radius: number,
   coords: GeoCoords | null,
+  senderId?: string | null,
 ): Promise<ChatListResponse> {
   const sp = new URLSearchParams({ scope, limit: "150" });
+  if (senderId) sp.set("senderId", senderId);
   if (scope === "nearby" && coords) {
     sp.set("lat", String(coords.latitude));
     sp.set("lng", String(coords.longitude));
@@ -221,10 +235,14 @@ export function ChatRoom() {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [draft, setDraft] = useState("");
+  const [replyingTo, setReplyingTo] = useState<ChatMessageItem | null>(null);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
   const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
+
+  const lastTypingPingRef = useRef(0);
+  const typingStopTimerRef = useRef<number | null>(null);
 
   // Audio recording refs
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -264,13 +282,33 @@ export function ChatRoom() {
   // Poll every 2 seconds while inside an active room (Option 1 — Vercel-friendly).
   const chatQuery = useQuery({
     queryKey: chatQueryKey,
-    queryFn: () => fetchChatMessages(activeRoom!, radius, coords),
+    queryFn: () => fetchChatMessages(activeRoom!, radius, coords, identity?.senderId),
     enabled: canQuery,
     staleTime: 0,
     refetchInterval: 2000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
+
+  const pingTyping = useCallback(
+    (isTyping: boolean) => {
+      if (!identity || !activeRoom) return;
+      const now = Date.now();
+      if (isTyping && now - lastTypingPingRef.current < 1800) return;
+      lastTypingPingRef.current = now;
+      fetch("/api/chat/typing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          senderId: identity.senderId,
+          senderName: identity.senderName,
+          scope: activeRoom,
+          isTyping,
+        }),
+      }).catch(() => {});
+    },
+    [identity, activeRoom],
+  );
 
   const handleSelectRoom = useCallback(
     async (scope: ChatScope) => {
@@ -331,7 +369,7 @@ export function ChatRoom() {
   );
 
   const sendTextMutation = useMutation({
-    mutationFn: async (content: string) => {
+    mutationFn: async (input: { content: string; reply: ChatMessageItem | null }) => {
       if (!identity || !activeRoom) throw new Error("Select a room first");
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -339,10 +377,20 @@ export function ChatRoom() {
         body: JSON.stringify({
           senderId: identity.senderId,
           senderName: identity.senderName,
-          content,
+          content: input.content,
           scope: activeRoom,
           ...(activeRoom === "nearby" && coords
             ? { latitude: coords.latitude, longitude: coords.longitude }
+            : {}),
+          ...(input.reply
+            ? {
+                replyToId: input.reply.id,
+                replyToSender: input.reply.senderName,
+                replyToPreview:
+                  input.reply.kind === "voice"
+                    ? "Voice note"
+                    : input.reply.content.slice(0, 120),
+              }
             : {}),
         }),
       });
@@ -534,6 +582,7 @@ export function ChatRoom() {
 
   useEffect(() => {
     return () => {
+      if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
       shouldSendOnStopRef.current = false;
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         mediaRecorderRef.current.stop();
@@ -546,9 +595,12 @@ export function ChatRoom() {
     e?.preventDefault();
     const content = draft.trim();
     if (!content || sendTextMutation.isPending || !identity || !activeRoom) return;
+    if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
+    const reply = replyingTo;
     setDraft("");
+    setReplyingTo(null);
     if (textareaRef.current) textareaRef.current.style.height = "auto";
-    sendTextMutation.mutate(content);
+    sendTextMutation.mutate({ content, reply });
   };
 
   const saveNickname = () => {
@@ -568,17 +620,21 @@ export function ChatRoom() {
   };
 
   const messages = useMemo(() => chatQuery.data?.items ?? [], [chatQuery.data]);
+  const typingUsers = useMemo(() => chatQuery.data?.typing ?? [], [chatQuery.data]);
 
   // Show the 3-mode room picker when first entering /chat
   if (!activeRoom) {
     return (
-      <RoomPicker
-        selectedRadius={radius}
-        onRadiusChange={setRadius}
-        locating={locating}
-        locationError={locationError}
-        onSelectRoom={handleSelectRoom}
-      />
+      <>
+        <OfflineBanner />
+        <RoomPicker
+          selectedRadius={radius}
+          onRadiusChange={setRadius}
+          locating={locating}
+          locationError={locationError}
+          onSelectRoom={handleSelectRoom}
+        />
+      </>
     );
   }
 
@@ -587,6 +643,7 @@ export function ChatRoom() {
 
   return (
     <div className="mx-auto flex h-dvh w-full max-w-3xl flex-col px-3 py-3 sm:px-5 sm:py-4">
+      <OfflineBanner />
       {/* Top header */}
       <header className="filzo-panel flex shrink-0 flex-col gap-2 rounded-[16px] px-3 py-2.5 sm:px-4">
         <div className="flex items-center justify-between gap-2">
@@ -769,25 +826,39 @@ export function ChatRoom() {
                           )}
                         >
                           {isMine && (
-                            <button
-                              type="button"
-                              disabled={isDeleting}
-                              onClick={() => deleteMutation.mutate(msg.id)}
-                              aria-label={isDeleting ? "Deleting message" : "Delete message"}
-                              title={isDeleting ? "Deleting…" : "Delete"}
-                              className={cn(
-                                "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-opacity focus-visible:opacity-100",
-                                isDeleting
-                                  ? "cursor-not-allowed opacity-100"
-                                  : "cursor-pointer opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/message:opacity-100",
-                              )}
-                            >
-                              {isDeleting ? (
-                                <Loader2 className="size-3.5 animate-spin text-destructive" />
-                              ) : (
-                                <Trash2 className="size-3.5" />
-                              )}
-                            </button>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReplyingTo(msg);
+                                  textareaRef.current?.focus();
+                                }}
+                                aria-label="Reply to message"
+                                title="Reply"
+                                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-white/[0.08] hover:text-foreground focus-visible:opacity-100 group-hover/message:opacity-100"
+                              >
+                                <CornerUpLeft className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={() => deleteMutation.mutate(msg.id)}
+                                aria-label={isDeleting ? "Deleting message" : "Delete message"}
+                                title={isDeleting ? "Deleting…" : "Delete"}
+                                className={cn(
+                                  "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-opacity focus-visible:opacity-100",
+                                  isDeleting
+                                    ? "cursor-not-allowed opacity-100"
+                                    : "cursor-pointer opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/message:opacity-100",
+                                )}
+                              >
+                                {isDeleting ? (
+                                  <Loader2 className="size-3.5 animate-spin text-destructive" />
+                                ) : (
+                                  <Trash2 className="size-3.5" />
+                                )}
+                              </button>
+                            </div>
                           )}
 
                           <MessageBubble
@@ -798,6 +869,23 @@ export function ChatRoom() {
                             <MessageBubbleContent
                               className={cn(msg.kind === "voice" && "px-2.5 py-2")}
                             >
+                              {msg.replyToPreview && (
+                                <div
+                                  className={cn(
+                                    "mb-1.5 rounded-lg border-l-2 px-2 py-1 text-[11.5px] leading-snug",
+                                    isMine
+                                      ? "border-white/60 bg-white/15 text-white/90"
+                                      : "border-primary bg-primary/10 text-muted-foreground",
+                                  )}
+                                >
+                                  <p className="font-semibold">
+                                    {msg.replyToSender || "Message"}
+                                  </p>
+                                  <p className="line-clamp-2 opacity-85">
+                                    {msg.replyToPreview}
+                                  </p>
+                                </div>
+                              )}
                               {msg.kind === "voice" && msg.audioUrl ? (
                                 <VoiceNotePlayer
                                   src={msg.audioUrl}
@@ -810,6 +898,21 @@ export function ChatRoom() {
                               )}
                             </MessageBubbleContent>
                           </MessageBubble>
+
+                          {!isMine && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplyingTo(msg);
+                                textareaRef.current?.focus();
+                              }}
+                              aria-label="Reply to message"
+                              title="Reply"
+                              className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-white/[0.08] hover:text-foreground focus-visible:opacity-100 group-hover/message:opacity-100"
+                            >
+                              <CornerUpLeft className="size-3.5" />
+                            </button>
+                          )}
                         </div>
                       </MessageContent>
                     </Message>
@@ -818,6 +921,49 @@ export function ChatRoom() {
               })}
             </MessageGroup>
           </MessageScroller>
+        )}
+
+        {typingUsers.length > 0 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 border-t border-border px-4 py-1.5 text-[12px] text-on-surface-subtle"
+          >
+            <span className="inline-flex items-center gap-1" aria-hidden="true">
+              <span className="size-1.5 animate-bounce rounded-full bg-primary [animation-delay:0ms]" />
+              <span className="size-1.5 animate-bounce rounded-full bg-primary [animation-delay:120ms]" />
+              <span className="size-1.5 animate-bounce rounded-full bg-primary [animation-delay:240ms]" />
+            </span>
+            <span>
+              {typingUsers.length === 1
+                ? `${typingUsers[0].senderName} is typing…`
+                : `${typingUsers.map((t) => t.senderName).slice(0, 2).join(", ")} are typing…`}
+            </span>
+          </div>
+        )}
+
+        {replyingTo && (
+          <div className="flex items-center justify-between gap-2 border-t border-border bg-surface-container/60 px-3.5 py-2">
+            <div className="min-w-0 border-l-2 border-primary pl-2.5">
+              <p className="text-[11.5px] font-semibold text-primary">
+                Replying to{" "}
+                {identity && replyingTo.senderId === identity.senderId
+                  ? "yourself"
+                  : replyingTo.senderName}
+              </p>
+              <p className="truncate text-[12px] text-muted-foreground">
+                {replyingTo.kind === "voice" ? "Voice note" : replyingTo.content}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReplyingTo(null)}
+              aria-label="Cancel reply"
+              className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
         )}
 
         {errorMsg && (
@@ -837,9 +983,22 @@ export function ChatRoom() {
               rows={1}
               value={draft}
               onChange={(e) => {
-                setDraft(e.target.value);
+                const next = e.target.value;
+                setDraft(next);
                 e.target.style.height = "auto";
                 e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
+
+                if (next.trim().length > 0) {
+                  pingTyping(true);
+                  if (typingStopTimerRef.current) {
+                    window.clearTimeout(typingStopTimerRef.current);
+                  }
+                  typingStopTimerRef.current = window.setTimeout(() => {
+                    pingTyping(false);
+                  }, 2500);
+                } else {
+                  pingTyping(false);
+                }
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
