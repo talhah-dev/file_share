@@ -155,6 +155,36 @@ export const chatRoomReads = pgTable(
   ],
 );
 
+export const adminUsers = pgTable(
+  "admin_users",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    email: text("email").notNull().unique(),
+    passwordHash: text("password_hash").notNull(),
+    role: text("role").notNull().default("admin"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("admin_users_email_idx").on(table.email)],
+);
+
+export const siteVisits = pgTable(
+  "site_visits",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    visitorId: text("visitor_id").notNull(),
+    path: text("path").notNull().default("/"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("site_visits_created_at_idx").on(table.createdAt),
+    index("site_visits_visitor_id_idx").on(table.visitorId),
+  ],
+);
+
 export type SharedTextRow = typeof sharedTexts.$inferSelect;
 export type NewSharedTextRow = typeof sharedTexts.$inferInsert;
 export type SharedFileRow = typeof sharedFiles.$inferSelect;
@@ -165,3 +195,5 @@ export type ChatMessageRow = typeof chatMessages.$inferSelect;
 export type NewChatMessageRow = typeof chatMessages.$inferInsert;
 export type ChatMessageReactionRow = typeof chatMessageReactions.$inferSelect;
 export type ChatRoomReadRow = typeof chatRoomReads.$inferSelect;
+export type AdminUserRow = typeof adminUsers.$inferSelect;
+export type SiteVisitRow = typeof siteVisits.$inferSelect;
