@@ -7,7 +7,9 @@ import {
   PrivateRoomModal,
   type PrivateRoomSummary,
 } from "@/components/chat/private-room-modal";
+import { Particles } from "@/components/ui/particles";
 import { ThemeToggler } from "@/components/ui/theme-toggler";
+import { useThemeMode } from "@/lib/hooks/use-theme-mode";
 import { NEARBY_RADII, type ChatScope } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 
@@ -36,8 +38,32 @@ export function RoomPicker({
   onEnterPrivateRoom,
 }: RoomPickerProps) {
   const [privateModalMode, setPrivateModalMode] = useState<"create" | "join" | null>(null);
+  const theme = useThemeMode();
+
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col px-4 py-6 sm:px-6 sm:py-10">
+    <div className="relative min-h-dvh w-full overflow-hidden">
+      <div className="pointer-events-none fixed inset-0 z-0">
+        <Particles
+          particleColors={
+            theme === "dark"
+              ? ["#FFFFFF", "#A963FE", "#FF9FFC"]
+              : ["#141118", "#7C3AED"]
+          }
+          particleCount={200}
+          particleSpread={10}
+          speed={0.1}
+          particleBaseSize={68}
+          glow={0.35}
+          twinkle={0.3}
+          opacity={0.7}
+          moveParticlesOnHover
+          hoverEffect="parallax"
+          clickBurst
+          lightMode={theme !== "dark"}
+        />
+      </div>
+
+      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-2xl flex-col px-4 py-6 sm:px-6 sm:py-10">
       <header className="flex items-center justify-between">
         <Link
           href="/"
@@ -205,6 +231,7 @@ export function RoomPicker({
         onSwitchMode={setPrivateModalMode}
         onEnterRoom={onEnterPrivateRoom}
       />
+      </div>
     </div>
   );
 }

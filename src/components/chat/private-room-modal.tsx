@@ -65,7 +65,7 @@ export function PrivateRoomModal({
   onSwitchMode,
   onEnterRoom,
 }: PrivateRoomModalProps) {
-  const [name, setName] = useState("Room 101");
+  const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -98,9 +98,6 @@ export function PrivateRoomModal({
       setError(null);
       setSelectedRoom(null);
       setJoinPassword("");
-      if (mode === "create" && !password) {
-        setPassword(generateRoomPassword());
-      }
     }
   }
 
@@ -259,7 +256,7 @@ export function PrivateRoomModal({
                         value={name}
                         maxLength={40}
                         onChange={(e) => setName(e.target.value)}
-                        placeholder="Room 101"
+                        placeholder="Enter room name"
                         className="h-10 w-full bg-transparent text-[14px] text-foreground placeholder:text-on-surface-subtle outline-none"
                       />
                       <button
@@ -271,26 +268,6 @@ export function PrivateRoomModal({
                       >
                         <Shuffle className="size-3.5" />
                       </button>
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {["Room 101", "Room 102", "Room 201", "Level 1", "Level 2", "Level 3"].map(
-                        (preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setName(preset)}
-                            className={cn(
-                              "cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
-                              name === preset
-                                ? "bg-primary/18 text-[#7c3aed] ring-1 ring-inset ring-primary/35 dark:text-[#e4cdff]"
-                                : "bg-surface-container text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            {preset}
-                          </button>
-                        ),
-                      )}
                     </div>
                   </div>
 

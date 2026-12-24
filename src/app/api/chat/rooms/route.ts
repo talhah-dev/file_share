@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server";
-import { desc, gt, lte } from "drizzle-orm";
+import { and, desc, gt, ilike, lte } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { chatRooms } from "@/db/schema";
@@ -87,7 +87,23 @@ export async function POST(request: Request) {
     }
 
     const db = getDb();
-    const expiresAt = getChatExpiresAt();
+    const now = new Date();
+
+    // Prevent duplicate active room names (case-insensitive)
+    const [existing] = await db
+      .select({ id: chatRooms.id })
+      .from(chatRooms)
+      .where(and(gt(chatRooms.expiresAt, now), ilike(chatRooms.name, parsed.data.name)))
+      .limit(1);
+
+    if (existing) {
+      return jsonError(
+        "This room name is already taken. Try a different room name.",
+        409,
+      );
+    }
+
+    const expiresAt = getChatExpiresAt(now);
     const passwordHash = hashRoomPassword(parsed.data.password);
 
     const [created] = await db
