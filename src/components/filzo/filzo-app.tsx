@@ -6,6 +6,7 @@ import { Trash2 } from "lucide-react";
 import { FileUpload } from "@/components/ui/file-upload-2";
 import { AnimatedLayout } from "@/components/ui/animated-layout";
 import { AnimatedFooter } from "@/components/ui/animated-footer";
+import { Particles } from "@/components/ui/particles";
 import type { GooeySearchOption } from "@/components/ui/gooey-search";
 import { FilzoHero } from "@/components/filzo/filzo-hero";
 import { FilzoPageLoader } from "@/components/filzo/filzo-page-loader";
@@ -297,11 +298,32 @@ export function FilzoApp() {
 
   return (
     <>
+      <div className="pointer-events-none fixed inset-0 z-0">
+        <Particles
+          particleColors={
+            theme === "dark"
+              ? ["#FFFFFF", "#A963FE", "#FF9FFC"]
+              : ["#141118", "#7C3AED"]
+          }
+          particleCount={200}
+          particleSpread={10}
+          speed={0.1}
+          particleBaseSize={68}
+          glow={0.35}
+          twinkle={0.3}
+          opacity={0.4}
+          moveParticlesOnHover
+          hoverEffect="parallax"
+          clickBurst
+          lightMode={theme !== "dark"}
+        />
+      </div>
+
       <OfflineBanner />
       <FilzoPageLoader visible={showLoader} isOffline={isOffline} />
       <FullScreenDropOverlay visible={isDraggingFiles} onlySameIp={store.onlySameIp} />
 
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 pb-14 sm:px-6">
+      <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 pb-14 sm:px-6">
         <FilzoHero />
 
         <main className="mt-8 flex flex-1 flex-col gap-5 sm:mt-6">
